@@ -268,6 +268,9 @@ fn download_args(tools: &Tools, request: &Request, result_file: &Path) -> Vec<Os
         "--color",
         "never",
         "--no-playlist", // un enlace de un video dentro de una lista descarga solo ese video
+        // y el enlace de una lista entera descarga solo su primer video, no cientos
+        "--playlist-items",
+        "1",
     ]
     .map(OsString::from)
     .into();
@@ -583,6 +586,7 @@ mod tests {
     #[test]
     fn video_args_use_requested_format_and_windows_paths() {
         let args = args_for(MediaFormat::Video).join(" ");
+        assert!(args.contains("--no-playlist --playlist-items 1"));
         assert!(args.contains(
             "-f bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best --merge-output-format mp4"
         ));

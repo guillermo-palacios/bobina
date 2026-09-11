@@ -50,7 +50,11 @@ pub fn run(program: &Path, args: &[&str], timeout: Duration) -> io::Result<Outpu
             let _ = child.wait();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                format!("{} no terminó en {} s", program.display(), timeout.as_secs()),
+                format!(
+                    "{} no terminó en {} s",
+                    program.display(),
+                    timeout.as_secs()
+                ),
             ));
         }
         thread::sleep(Duration::from_millis(50));

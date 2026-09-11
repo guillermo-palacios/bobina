@@ -76,9 +76,12 @@ async fn try_download(
     progress.downloaded.store(0, Ordering::Relaxed);
     let response = client.get(url).send().await?.error_for_status()?;
     let expected = response.content_length();
-    progress.total.store(expected.unwrap_or(0), Ordering::Relaxed);
+    progress
+        .total
+        .store(expected.unwrap_or(0), Ordering::Relaxed);
 
-    let mut file = tokio::io::BufWriter::with_capacity(1 << 20, tokio::fs::File::create(dest).await?);
+    let mut file =
+        tokio::io::BufWriter::with_capacity(1 << 20, tokio::fs::File::create(dest).await?);
     let mut received = 0u64;
     let mut body = response.bytes_stream();
     while let Some(chunk) = body.next().await {

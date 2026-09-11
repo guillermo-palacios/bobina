@@ -8,7 +8,11 @@ use crate::error::AppError;
 
 /// Extrae en `dest`, sin subcarpetas, los archivos del zip cuya ruta acepta `select`.
 /// Devuelve los nombres de los archivos extraídos.
-pub fn extract(zip_path: &Path, dest: &Path, select: fn(&str) -> bool) -> Result<Vec<String>, AppError> {
+pub fn extract(
+    zip_path: &Path,
+    dest: &Path,
+    select: fn(&str) -> bool,
+) -> Result<Vec<String>, AppError> {
     let mut archive = zip::ZipArchive::new(BufReader::new(File::open(zip_path)?))?;
     let mut extracted = Vec::new();
     for index in 0..archive.len() {
@@ -59,7 +63,8 @@ mod tests {
         let zip_path = dir.join("test.zip");
 
         let mut writer = zip::ZipWriter::new(File::create(&zip_path).unwrap());
-        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (name, content) in [
             ("root/bin/keep.exe", "exe"),
             ("root/bin/skip.txt", "txt"),
@@ -73,7 +78,10 @@ mod tests {
         let mut files = extract(&zip_path, &dest, |path| path.ends_with(".exe")).unwrap();
         files.sort();
         assert_eq!(files, ["escape.exe", "keep.exe"]);
-        assert_eq!(std::fs::read_to_string(dest.join("keep.exe")).unwrap(), "exe");
+        assert_eq!(
+            std::fs::read_to_string(dest.join("keep.exe")).unwrap(),
+            "exe"
+        );
         // La entrada con `..` acaba dentro de `dest`, no fuera.
         assert!(dest.join("escape.exe").is_file());
         assert!(!dir.join("escape.exe").exists());

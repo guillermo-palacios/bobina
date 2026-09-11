@@ -1,8 +1,11 @@
 mod archive;
+mod download;
 mod engine;
 mod error;
+mod job;
 mod net;
 mod process;
+mod ytdlp;
 
 use tauri::Manager;
 use tauri_plugin_log::{RotationStrategy, TimezoneStrategy};
@@ -29,13 +32,16 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(download::Downloads::default())
         .setup(|app| {
             engine::init(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             engine::engine_status,
-            engine::retry_engine_setup
+            engine::retry_engine_setup,
+            download::download_media,
+            download::cancel_download
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

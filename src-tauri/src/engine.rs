@@ -37,6 +37,9 @@ enum Package {
     Zip(fn(&str) -> bool),
 }
 
+pub const YT_DLP_EXE: &str = "yt-dlp.exe";
+pub const DENO_EXE: &str = "deno.exe";
+
 struct Component {
     name: &'static str,
     url: &'static str,
@@ -51,7 +54,7 @@ const COMPONENTS: &[Component] = &[
         name: "yt-dlp",
         url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
         package: Package::Exe,
-        exe: "yt-dlp.exe",
+        exe: YT_DLP_EXE,
         version_arg: "--version",
     },
     // Builds de FFmpeg que mantiene el proyecto yt-dlp (con parches para él). La variante
@@ -69,7 +72,7 @@ const COMPONENTS: &[Component] = &[
         name: "deno",
         url: "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
         package: Package::Zip(is_deno_file),
-        exe: "deno.exe",
+        exe: DENO_EXE,
         version_arg: "--version",
     },
 ];
@@ -86,11 +89,15 @@ fn is_ffmpeg_file(path: &str) -> bool {
 }
 
 fn is_deno_file(path: &str) -> bool {
-    archive::file_name(path).is_some_and(|name| name.eq_ignore_ascii_case("deno.exe"))
+    archive::file_name(path).is_some_and(|name| name.eq_ignore_ascii_case(DENO_EXE))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum EngineStatus {
     Checking,
     Installing {
@@ -130,8 +137,23 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn bin_dir(&self) -> &Path {
+        &self.bin_dir
+    }
+
+    /// Instalado y sin ningún ejecutable desaparecido desde entonces (p. ej., por el antivirus).
+    pub fn is_usable(&self) -> bool {
+        self.snapshot().status == EngineStatus::Ready
+            && COMPONENTS
+                .iter()
+                .all(|component| self.bin_dir.join(component.exe).is_file())
+    }
+
     fn snapshot(&self) -> EngineSnapshot {
-        self.snapshot.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.snapshot
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn set_status(&self, app: &AppHandle, status: EngineStatus) {
@@ -176,6 +198,11 @@ pub fn retry_engine_setup(app: AppHandle) {
     spawn_setup(app);
 }
 
+/// Vuelve a comprobar el motor y reinstala lo que falte (no hace nada si ya se está instalando).
+pub fn repair(app: &AppHandle) {
+    spawn_setup(app.clone());
+}
+
 fn spawn_setup(app: AppHandle) {
     if app.state::<Engine>().busy.swap(true, Ordering::AcqRel) {
         return;
@@ -186,7 +213,9 @@ fn spawn_setup(app: AppHandle) {
             Ok(()) => EngineStatus::Ready,
             Err(err) => {
                 log::error!("No se pudo preparar el motor: {err}");
-                EngineStatus::Failed { message: err.user_message() }
+                EngineStatus::Failed {
+                    message: err.user_message(),
+                }
             }
         };
         engine.set_status(&app, status);
@@ -204,20 +233,38 @@ async fn install_missing(app: &AppHandle, engine: &Engine) -> Result<(), AppErro
         return Ok(());
     }
     let names: Vec<_> = missing.iter().map(|component| component.name).collect();
-    log::info!("Instalando en {}: {}", engine.bin_dir.display(), names.join(", "));
+    log::info!(
+        "Instalando en {}: {}",
+        engine.bin_dir.display(),
+        names.join(", ")
+    );
 
     let staging = engine.bin_dir.join(".tmp");
     // Restos de una instalación interrumpida; si algo sigue bloqueado se sobrescribirá.
     let _ = tokio::fs::remove_dir_all(&staging).await;
     tokio::fs::create_dir_all(&staging).await?;
 
-    let progress: Vec<DownloadProgress> = missing.iter().map(|_| DownloadProgress::default()).collect();
+    let progress: Vec<DownloadProgress> = missing
+        .iter()
+        .map(|_| DownloadProgress::default())
+        .collect();
     let installs = future::join_all(missing.iter().zip(&progress).map(|(component, progress)| {
-        install_component(&engine.client, component, &engine.bin_dir, &staging, progress)
+        install_component(
+            &engine.client,
+            component,
+            &engine.bin_dir,
+            &staging,
+            progress,
+        )
     }));
     // El informe de progreso corre en la misma tarea y se descarta al terminar las instalaciones,
     // así nunca puede publicar un estado posterior al resultado final.
-    let results = match future::select(pin!(installs), pin!(report_progress(app, engine, &progress))).await {
+    let results = match future::select(
+        pin!(installs),
+        pin!(report_progress(app, engine, &progress)),
+    )
+    .await
+    {
         Either::Left((results, _)) => results,
         Either::Right((never, _)) => match never {},
     };
@@ -226,7 +273,11 @@ async fn install_missing(app: &AppHandle, engine: &Engine) -> Result<(), AppErro
     results.into_iter().collect()
 }
 
-async fn report_progress(app: &AppHandle, engine: &Engine, progress: &[DownloadProgress]) -> Infallible {
+async fn report_progress(
+    app: &AppHandle,
+    engine: &Engine,
+    progress: &[DownloadProgress],
+) -> Infallible {
     loop {
         let phase = if progress.iter().all(DownloadProgress::is_finished) {
             InstallPhase::Preparing
@@ -260,10 +311,16 @@ async fn install_component(
     blocking(move || {
         let files = unpack(component, &download, &unpack_dir)?;
         let version = validate(component, &unpack_dir.join(component.exe))?;
-        for file in files.iter().filter(|file| !file.eq_ignore_ascii_case(component.exe)) {
+        for file in files
+            .iter()
+            .filter(|file| !file.eq_ignore_ascii_case(component.exe))
+        {
             move_file(&unpack_dir.join(file), &bin_dir.join(file))?;
         }
-        move_file(&unpack_dir.join(component.exe), &bin_dir.join(component.exe))?;
+        move_file(
+            &unpack_dir.join(component.exe),
+            &bin_dir.join(component.exe),
+        )?;
         log::info!("{} instalado: {version}", component.name);
         Ok(())
     })
@@ -281,7 +338,10 @@ fn unpack(component: &Component, download: &Path, dir: &Path) -> Result<Vec<Stri
         Package::Zip(select) => {
             let files = archive::extract(download, dir, select)?;
             let _ = std::fs::remove_file(download);
-            if !files.iter().any(|file| file.eq_ignore_ascii_case(component.exe)) {
+            if !files
+                .iter()
+                .any(|file| file.eq_ignore_ascii_case(component.exe))
+            {
                 return Err(AppError::BrokenComponent {
                     name: component.name,
                     detail: format!("el zip no contiene {}", component.exe),
@@ -294,13 +354,26 @@ fn unpack(component: &Component, download: &Path, dir: &Path) -> Result<Vec<Stri
 
 /// Ejecuta el componente para confirmar que funciona; devuelve la primera línea de su versión.
 fn validate(component: &Component, exe: &Path) -> Result<String, AppError> {
-    let broken = |detail: String| AppError::BrokenComponent { name: component.name, detail };
+    let broken = |detail: String| AppError::BrokenComponent {
+        name: component.name,
+        detail,
+    };
     let output = process::run(exe, &[component.version_arg], VALIDATION_TIMEOUT)
         .map_err(|err| broken(err.to_string()))?;
     if !output.status.success() {
-        return Err(broken(format!("{}: {}", output.status, output.stderr.trim())));
+        return Err(broken(format!(
+            "{}: {}",
+            output.status,
+            output.stderr.trim()
+        )));
     }
-    Ok(output.stdout.lines().next().unwrap_or_default().trim().to_owned())
+    Ok(output
+        .stdout
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned())
 }
 
 /// Windows puede mantener bloqueado unos instantes un archivo recién creado (antivirus,

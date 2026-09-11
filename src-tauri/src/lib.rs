@@ -2,6 +2,7 @@ mod archive;
 mod download;
 mod engine;
 mod error;
+mod folders;
 mod job;
 mod net;
 mod process;
@@ -32,6 +33,7 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(download::Downloads::default())
         .setup(|app| {
             engine::init(app.handle())?;
@@ -41,7 +43,8 @@ pub fn run() {
             engine::engine_status,
             engine::retry_engine_setup,
             download::download_media,
-            download::cancel_download
+            download::cancel_download,
+            folders::folder_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

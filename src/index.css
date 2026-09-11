@@ -35,4 +35,9 @@
   input {
     @apply select-text;
   }
+
+  /* Mano al pasar por encima de lo que se puede pulsar: más claro para quien no usa mucho el ordenador */
+  button:not(:disabled) {
+    cursor: pointer;
+  }
 }

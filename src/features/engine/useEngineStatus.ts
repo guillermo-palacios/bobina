@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { error as logError } from "@tauri-apps/plugin-log";
-import { getEngineStatus, onEngineStatus, type EngineSnapshot } from "../lib/engine";
+import { getEngineStatus, onEngineStatus, type EngineSnapshot } from "./api";
 
 /** Estado del motor en vivo; `null` hasta recibir el primer dato del backend. */
 export function useEngineStatus(): EngineSnapshot | null {

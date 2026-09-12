@@ -1,7 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
-import "./index.css";
+import "@fontsource-variable/plus-jakarta-sans";
+import "./styles/app.css";
 
 // En la app instalada no tiene sentido el menú contextual del navegador (Recargar, Imprimir...),
 // salvo en los campos de texto, donde copiar y pegar sí es útil.

@@ -1,0 +1,161 @@
+@import "tailwindcss";
+
+/* ── Tokens de diseño ─────────────────────────────────────────────────────────────── */
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+
+  /* Fondos de la marca: casi negro con un toque azul */
+  --color-ink-950: #06070b;
+  --color-ink-900: #0b0d14;
+  --color-ink-800: #121521;
+
+  --animate-enter: enter 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-pop: pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  --animate-draw: draw 0.5s 0.3s ease-out both;
+  --animate-shimmer: shimmer 2.2s linear infinite;
+  --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
+  --animate-drift: drift 24s ease-in-out infinite alternate;
+  --animate-glow: glow 3s ease-in-out infinite;
+
+  /* Entrada de cada pantalla */
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  /* Aparición con rebote (insignia de éxito) */
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+  /* Trazo que se dibuja (la marca de verificación) */
+  @keyframes draw {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  /* Brillo que recorre la barra de progreso */
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+  /* Barra indeterminada: un tercio que cruza de izquierda a derecha */
+  @keyframes indeterminate {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+  /* Luces del fondo, a la deriva muy despacio */
+  @keyframes drift {
+    from {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(6%, 8%, 0) scale(1.15);
+    }
+  }
+  /* Resplandor que respira (logo en la primera configuración) */
+  @keyframes glow {
+    0%,
+    100% {
+      opacity: 0.5;
+      transform: scale(0.94);
+    }
+    50% {
+      opacity: 0.9;
+      transform: scale(1.06);
+    }
+  }
+}
+
+/* ── Utilidades propias ───────────────────────────────────────────────────────────── */
+
+/* Superficie de cristal: tarjetas y paneles sobre el fondo de ambiente */
+@utility glass {
+  background-color: rgb(255 255 255 / 0.04);
+  border: 1px solid rgb(255 255 255 / 0.08);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+
+/* Texto con el degradado de la marca */
+@utility text-gradient-brand {
+  background-image: linear-gradient(90deg, var(--color-sky-400), var(--color-violet-400));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────────────────── */
+@layer base {
+  :root {
+    /* Controles nativos (barras de desplazamiento, diálogos) también en oscuro */
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    /* App de escritorio: sin selección accidental de los textos de la interfaz */
+    @apply overflow-hidden bg-ink-950 font-sans text-zinc-100 antialiased select-none;
+  }
+
+  input {
+    @apply select-text;
+  }
+
+  /* Mano sobre lo que se puede pulsar: más claro para quien no usa mucho el ordenador */
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: rgb(139 92 246 / 0.45);
+  }
+
+  ::-webkit-scrollbar {
+    width: 12px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 4px solid transparent;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.12) padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(255 255 255 / 0.22);
+  }
+}
+
+/* Quien tenga activado "reducir movimiento" en Windows no ve animaciones */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn extracts_only_selected_files_flat_into_dest() {
-        let dir = std::env::temp_dir().join(format!("convertidor-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("grabo-test-{}", std::process::id()));
         let dest = dir.join("out");
         std::fs::create_dir_all(&dest).unwrap();
         let zip_path = dir.join("test.zip");

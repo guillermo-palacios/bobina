@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -29,5 +30,11 @@ export default defineConfig(() => ({
       // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
     },
+  },
+
+  // Tests de la lógica pura (enlaces, formatos, fases...): no necesitan navegador ni Tauri.
+  test: {
+    include: ["src/**/*.test.ts"],
+    environment: "node",
   },
 }));

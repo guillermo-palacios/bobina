@@ -4,6 +4,7 @@ mod engine;
 mod error;
 mod folders;
 mod job;
+mod media;
 mod net;
 mod process;
 mod ytdlp;
@@ -22,7 +23,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        // Log en %LOCALAPPDATA%\com.convertidor.desktop\logs para diagnosticar problemas en otro PC.
+        // Log en %LOCALAPPDATA%\com.grabo.desktop\logs para diagnosticar problemas en otro PC.
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log::LevelFilter::Info)
@@ -44,7 +45,8 @@ pub fn run() {
             engine::retry_engine_setup,
             download::download_media,
             download::cancel_download,
-            folders::folder_info
+            folders::folder_info,
+            media::open_media
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

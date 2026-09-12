@@ -1,7 +1,7 @@
 //! Ejecución de yt-dlp: argumentos, lectura del progreso en tiempo real y actualización reactiva.
 //!
 //! Todo es bloqueante (subprocesos con `std::process::Command`), así que se llama desde un hilo
-//! aparte. No depende de Tauri: quien llama decide qué hacer con cada [`Stage`].
+//! aparte. No depende de Tauri: quien llama decide qué hacer con cada [`Update`].
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -27,13 +27,17 @@ const VIDEO_FORMAT: &str = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/
 const OUTPUT_TEMPLATE: &str = "%(title).150B.%(ext)s";
 /// Archivo en el que yt-dlp escribe la ruta final del archivo descargado.
 const RESULT_FILE: &str = "filepath.txt";
+/// Archivo en el que yt-dlp escribe los datos del video (en JSON) antes de empezar a descargarlo.
+const DETAILS_FILE: &str = "details.json";
+const DETAILS_TEMPLATE: &str = "video:%(.{title,thumbnail,duration,uploader})j";
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Líneas finales de stderr que se guardan para explicar un fallo.
 const STDERR_TAIL: usize = 20;
 
-/// `[download]  45.3% of 10.00MiB at 1.00MiB/s ETA 00:09`
-static PERCENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[download\]\s+(\d{1,3}(?:\.\d+)?)%").unwrap());
+/// `[download]  45.3% of 10.00MiB at 1.00MiB/s ETA 00:09` (el ETA puede faltar o ser `Unknown`)
+static PERCENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\[download\]\s+(\d{1,3}(?:\.\d+)?)%(?:.*\bETA\s+(\d+(?::\d{2})+))?").unwrap()
+});
 /// `[info] jNQXAC9IVRw: Downloading 1 format(s): 395+140` (video y audio por separado: 2 partes)
 static FORMATS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\[info\] .+: Downloading \d+ format\(s\): (\S+)").unwrap());
@@ -55,14 +59,48 @@ pub enum MediaFormat {
 pub enum Stage {
     /// Consultando el video, antes de que empiece a llegar el archivo.
     Starting,
-    /// Porcentaje global (si hay video y audio por separado, cada uno es la mitad).
-    Downloading { percent: f64 },
+    /// Porcentaje global (si hay video y audio por separado, cada uno es la mitad) y segundos
+    /// que yt-dlp estima para terminar el archivo en curso.
+    Downloading {
+        percent: f64,
+        eta_seconds: Option<u32>,
+    },
     /// Uniendo la pista de video y la de audio.
     Merging,
     /// Convirtiendo a MP3.
     ExtractingAudio,
     /// La descarga falló y se está actualizando yt-dlp antes de reintentarla.
     Updating,
+}
+
+/// Datos del video que se muestran mientras se descarga (miniatura, título...).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoDetails {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub thumbnail: Option<String>,
+    /// Duración en segundos.
+    #[serde(default)]
+    pub duration: Option<f64>,
+    #[serde(default)]
+    pub uploader: Option<String>,
+}
+
+/// Lo que se va sabiendo durante la descarga.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update {
+    Stage(Stage),
+    /// Llega una vez, justo antes de empezar a descargar el archivo.
+    Details(VideoDetails),
+}
+
+/// Archivo guardado y los datos del video, si se pudieron leer.
+#[derive(Debug)]
+pub struct Saved {
+    pub path: PathBuf,
+    pub details: Option<VideoDetails>,
 }
 
 pub struct Tools {
@@ -193,8 +231,8 @@ pub fn download_with_update(
     tools: &Tools,
     request: &Request,
     control: &Control,
-    report: &mut dyn FnMut(Stage),
-) -> Result<PathBuf, Failure> {
+    report: &mut dyn FnMut(Update),
+) -> Result<Saved, Failure> {
     let first = match download(tools, request, control, report) {
         Err(Failure::Cancelled) => return Err(Failure::Cancelled),
         Err(first) => first,
@@ -202,7 +240,7 @@ pub fn download_with_update(
     };
     log::warn!("La descarga falló ({first}); se actualiza yt-dlp y se reintenta");
 
-    report(Stage::Updating);
+    report(Update::Stage(Stage::Updating));
     match update(tools, control) {
         Ok(summary) => log::info!("Actualización de yt-dlp: {summary}"),
         Err(Failure::Cancelled) => return Err(Failure::Cancelled),
@@ -216,31 +254,46 @@ fn download(
     tools: &Tools,
     request: &Request,
     control: &Control,
-    report: &mut dyn FnMut(Stage),
-) -> Result<PathBuf, Failure> {
-    report(Stage::Starting);
+    report: &mut dyn FnMut(Update),
+) -> Result<Saved, Failure> {
+    report(Update::Stage(Stage::Starting));
     // Restos de una descarga cancelada; si algo sigue bloqueado, yt-dlp lo sobrescribirá.
     let _ = std::fs::remove_dir_all(&tools.temp_dir);
     let _ = std::fs::create_dir_all(&tools.temp_dir);
 
     let result_file = tools.temp_dir.join(RESULT_FILE);
+    let details_file = tools.temp_dir.join(DETAILS_FILE);
     let mut parser = OutputParser::default();
+    let mut details = None;
     run(
         &tools.yt_dlp,
-        &download_args(tools, request, &result_file),
+        &download_args(tools, request, &result_file, &details_file),
         control,
         None,
         |line| {
-            if let Some(stage) = parser.parse(line) {
-                report(stage);
+            let stage = parser.parse(line);
+            // yt-dlp escribe los datos del video justo antes de empezar a descargarlo.
+            let started = stage.is_some() || line.ends_with("has already been downloaded");
+            if started && details.is_none() {
+                details = read_details(&details_file);
+                if let Some(details) = &details {
+                    report(Update::Details(details.clone()));
+                }
+            }
+            if let Some(stage) = stage {
+                report(Update::Stage(stage));
             }
         },
     )?;
 
     // Terminar con código 0 no basta: tiene que existir el archivo final.
-    read_result_file(&result_file).ok_or_else(|| Failure::Exit {
+    let path = read_result_file(&result_file).ok_or_else(|| Failure::Exit {
         code: Some(0),
         detail: "yt-dlp terminó sin generar el archivo".to_owned(),
+    })?;
+    Ok(Saved {
+        path,
+        details: details.or_else(|| read_details(&details_file)),
     })
 }
 
@@ -261,7 +314,12 @@ fn update(tools: &Tools, control: &Control) -> Result<String, Failure> {
     Ok(last_line)
 }
 
-fn download_args(tools: &Tools, request: &Request, result_file: &Path) -> Vec<OsString> {
+fn download_args(
+    tools: &Tools,
+    request: &Request,
+    result_file: &Path,
+    details_file: &Path,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "--ignore-config", // una configuración de yt-dlp del usuario no debe cambiar el comportamiento
         "--newline",       // una línea por actualización de progreso, en vez de reescribir con \r
@@ -288,8 +346,10 @@ fn download_args(tools: &Tools, request: &Request, result_file: &Path) -> Vec<Os
         // A diferencia de `--print`, no activa el modo silencioso (que ocultaría el progreso).
         "--print-to-file".into(),
         "after_move:filepath".into(),
-        // FILE es a su vez una plantilla de salida: los `%` literales van escapados.
-        result_file.to_string_lossy().replace('%', "%%").into(),
+        template_path(result_file),
+        "--print-to-file".into(),
+        DETAILS_TEMPLATE.into(),
+        template_path(details_file),
     ]);
     match request.format {
         MediaFormat::Video => {
@@ -318,10 +378,24 @@ fn prefixed(prefix: &str, path: &Path) -> OsString {
     value
 }
 
+/// El FILE de `--print-to-file` es a su vez una plantilla de salida: los `%` literales van escapados.
+fn template_path(path: &Path) -> OsString {
+    path.to_string_lossy().replace('%', "%%").into()
+}
+
 fn read_result_file(result_file: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(result_file).ok()?;
     let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
     Some(PathBuf::from(line)).filter(|path| path.is_file())
+}
+
+/// Los datos del video son opcionales: si faltan o no se entienden, la descarga sigue igual.
+fn read_details(details_file: &Path) -> Option<VideoDetails> {
+    let text = std::fs::read_to_string(details_file).ok()?;
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
+    serde_json::from_str(line)
+        .inspect_err(|err| log::warn!("Datos del video ilegibles: {err}"))
+        .ok()
 }
 
 /// Convierte las líneas de yt-dlp en fases y porcentaje global.
@@ -342,11 +416,13 @@ impl OutputParser {
             self.part += 1;
             Some(Stage::Downloading {
                 percent: self.overall(0.0),
+                eta_seconds: None,
             })
         } else if let Some(caps) = PERCENT.captures(line) {
             let percent = caps[1].parse().ok()?;
             Some(Stage::Downloading {
                 percent: self.overall(percent),
+                eta_seconds: caps.get(2).and_then(|eta| parse_clock(eta.as_str())),
             })
         } else if line.starts_with("[Merger]") {
             Some(Stage::Merging)
@@ -357,11 +433,19 @@ impl OutputParser {
         }
     }
 
+    /// Porcentaje global: cada archivo (video, audio) cuenta lo mismo.
     fn overall(&self, part_percent: f64) -> f64 {
         let parts = self.parts.max(1) as f64;
         let completed = self.part.saturating_sub(1) as f64;
         ((completed + part_percent / 100.0) / parts * 100.0).clamp(0.0, 100.0)
     }
+}
+
+/// `"00:12"` → 12, `"1:02:03"` → 3723.
+fn parse_clock(clock: &str) -> Option<u32> {
+    clock.split(':').try_fold(0u32, |total, part| {
+        Some(total * 60 + part.parse::<u32>().ok()?)
+    })
 }
 
 /// Ejecuta yt-dlp dentro de un [`Job`] (para poder cancelarlo con todos sus subprocesos) y pasa
@@ -496,15 +580,25 @@ mod tests {
             "[download]   0.5% of  218.53KiB at  557.98KiB/s ETA 00:00",
             "[download] 100% of  218.53KiB in 00:00:00 at 2.35MiB/s",
             r"[download] Destination: C:\tmp\Me at the zoo.f140.m4a",
-            "[download]  50.0% of  302.04KiB at    1.18MiB/s ETA 00:00",
+            "[download]  50.0% of  302.04KiB at    1.18MiB/s ETA 00:12",
             "[download] 100% of  302.04KiB in 00:00:00 at 1.18MiB/s",
             r#"[Merger] Merging formats into "C:\tmp\Me at the zoo.mp4""#,
             r"Deleting original file C:\tmp\Me at the zoo.f140.m4a (pass -k to keep)",
         ]);
-        let expected = [0.0, 0.25, 50.0, 50.0, 75.0, 100.0]
-            .map(|percent| Stage::Downloading { percent })
-            .into_iter()
-            .chain([Stage::Merging]);
+        let expected = [
+            (0.0, None),
+            (0.25, Some(0)),
+            (50.0, None),
+            (50.0, None),
+            (75.0, Some(12)),
+            (100.0, None),
+        ]
+        .map(|(percent, eta_seconds)| Stage::Downloading {
+            percent,
+            eta_seconds,
+        })
+        .into_iter()
+        .chain([Stage::Merging]);
         assert_eq!(stages, expected.collect::<Vec<_>>());
     }
 
@@ -518,12 +612,16 @@ mod tests {
             r"[ExtractAudio] Destination: C:\tmp\Me at the zoo.mp3",
             r#"[Metadata] Adding metadata to "C:\tmp\Me at the zoo.mp3""#,
         ]);
+        let downloading = |percent| Stage::Downloading {
+            percent,
+            eta_seconds: None,
+        };
         assert_eq!(
             stages,
             [
-                Stage::Downloading { percent: 0.0 },
-                Stage::Downloading { percent: 45.3 },
-                Stage::Downloading { percent: 100.0 },
+                downloading(0.0),
+                downloading(45.3),
+                downloading(100.0),
                 Stage::ExtractingAudio,
             ]
         );
@@ -533,6 +631,31 @@ mod tests {
     fn already_downloaded_reports_nothing_to_parse() {
         let line = r"[download] C:\out\Me at the zoo.mp4 has already been downloaded";
         assert_eq!(parse_all(&[line]), []);
+    }
+
+    #[test]
+    fn parses_eta_clocks() {
+        assert_eq!(parse_clock("00:12"), Some(12));
+        assert_eq!(parse_clock("12:05"), Some(725));
+        assert_eq!(parse_clock("1:02:03"), Some(3723));
+        assert_eq!(parse_clock("Unknown"), None);
+    }
+
+    #[test]
+    fn reads_the_details_yt_dlp_writes() {
+        // Salida real de `--print-to-file video:%(.{title,thumbnail,duration,uploader})j`.
+        let details: VideoDetails = serde_json::from_str(
+            r#"{"title": "Me at the zoo", "thumbnail": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg", "duration": 19, "uploader": "jawed"}"#,
+        )
+        .unwrap();
+        assert_eq!(details.title, "Me at the zoo");
+        assert_eq!(details.duration, Some(19.0));
+        assert_eq!(details.uploader.as_deref(), Some("jawed"));
+
+        let partial: VideoDetails =
+            serde_json::from_str(r#"{"title": "Directo", "thumbnail": null}"#).unwrap();
+        assert_eq!(partial.thumbnail, None);
+        assert_eq!(partial.duration, None);
     }
 
     #[test]
@@ -577,6 +700,7 @@ mod tests {
             &sample_tools(),
             &request,
             Path::new(r"C:\cache\100%\filepath.txt"),
+            Path::new(r"C:\cache\100%\details.json"),
         )
         .into_iter()
         .map(|arg| arg.into_string().unwrap())
@@ -593,6 +717,9 @@ mod tests {
         assert!(args.contains(r"-P home:C:\Users\Ana\Downloads -P temp:C:\cache\partial"));
         assert!(args.contains(r"--js-runtimes deno:C:\bin\deno.exe"));
         assert!(args.contains(r"after_move:filepath C:\cache\100%%\filepath.txt"));
+        assert!(args.contains(
+            r"--print-to-file video:%(.{title,thumbnail,duration,uploader})j C:\cache\100%%\details.json"
+        ));
         assert!(!args.contains(" -x "));
     }
 
@@ -618,10 +745,9 @@ mod tests {
 
         /// Copia de las herramientas en una carpeta propia: `-U` puede modificar su yt-dlp.exe.
         fn isolated_tools(name: &str) -> (Tools, PathBuf) {
-            let bin = PathBuf::from(std::env::var("APPDATA").unwrap())
-                .join(r"com.convertidor.desktop\bin");
-            let root =
-                std::env::temp_dir().join(format!("convertidor-{name}-{}", std::process::id()));
+            let bin =
+                PathBuf::from(std::env::var("APPDATA").unwrap()).join(r"com.grabo.desktop\bin");
+            let root = std::env::temp_dir().join(format!("grabo-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(root.join("out")).unwrap();
             std::fs::copy(bin.join("yt-dlp.exe"), root.join("yt-dlp.exe")).unwrap();
@@ -642,24 +768,44 @@ mod tests {
             }
         }
 
+        /// Separa lo recibido durante la descarga en fases y datos del video.
+        fn collect(updates: Vec<Update>) -> (Vec<Stage>, Vec<VideoDetails>) {
+            let mut stages = Vec::new();
+            let mut details = Vec::new();
+            for update in updates {
+                match update {
+                    Update::Stage(stage) => stages.push(stage),
+                    Update::Details(found) => details.push(found),
+                }
+            }
+            (stages, details)
+        }
+
         #[test]
         #[ignore = "descarga de internet"]
         fn downloads_video_and_audio() {
             let (tools, root) = isolated_tools("real");
             for (format, extension) in [(MediaFormat::Video, "mp4"), (MediaFormat::Audio, "mp3")] {
-                let mut stages = Vec::new();
-                let path = download_with_update(
+                let mut updates = Vec::new();
+                let saved = download_with_update(
                     &tools,
                     &request(&root, format),
                     &Control::default(),
-                    &mut |stage| stages.push(stage),
+                    &mut |update| updates.push(update),
                 )
                 .unwrap();
-                assert_eq!(path.extension().unwrap(), extension);
-                assert_eq!(path.parent().unwrap(), root.join("out"));
+                assert_eq!(saved.path.extension().unwrap(), extension);
+                assert_eq!(saved.path.parent().unwrap(), root.join("out"));
+                assert_eq!(saved.details.unwrap().title, "Me at the zoo");
+
+                let (stages, details) = collect(updates);
+                assert_eq!(details.len(), 1, "{format:?}: {details:?}");
+                assert!(details[0].thumbnail.is_some());
                 assert!(!stages.contains(&Stage::Updating), "{format:?}: {stages:?}");
                 assert!(
-                    stages.contains(&Stage::Downloading { percent: 100.0 }),
+                    stages.iter().any(
+                        |stage| matches!(stage, Stage::Downloading { percent, .. } if *percent >= 100.0)
+                    ),
                     "{format:?}: {stages:?}"
                 );
                 let post = if format == MediaFormat::Video {
@@ -677,8 +823,8 @@ mod tests {
         fn outdated_yt_dlp_is_updated_and_the_download_retried() {
             let (tools, root) = isolated_tools("outdated");
             // Versión anterior a `--js-runtimes`: el primer intento falla sí o sí.
-            let old = std::env::var("CONVERTIDOR_OLD_YTDLP")
-                .unwrap_or_else(|_| "stable@2025.10.22".into());
+            let old =
+                std::env::var("GRABO_OLD_YTDLP").unwrap_or_else(|_| "stable@2025.10.22".into());
             let downgrade = process::run(
                 &tools.yt_dlp,
                 &["--update-to", &old],
@@ -687,15 +833,16 @@ mod tests {
             .unwrap();
             assert!(downgrade.status.success(), "{}", downgrade.stderr);
 
-            let mut stages = Vec::new();
-            let path = download_with_update(
+            let mut updates = Vec::new();
+            let saved = download_with_update(
                 &tools,
                 &request(&root, MediaFormat::Video),
                 &Control::default(),
-                &mut |stage| stages.push(stage),
+                &mut |update| updates.push(update),
             )
             .unwrap();
-            assert!(path.is_file());
+            assert!(saved.path.is_file());
+            let (stages, _) = collect(updates);
             assert!(stages.contains(&Stage::Updating), "{stages:?}");
             let version =
                 process::run(&tools.yt_dlp, &["--version"], Duration::from_secs(60)).unwrap();

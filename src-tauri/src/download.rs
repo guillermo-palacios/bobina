@@ -1,6 +1,6 @@
 //! Comandos de Tauri para descargar video (MP4) o audio (MP3). La lógica de yt-dlp está en
-//! [`crate::ytdlp`]; aquí se valida la petición, se envía el progreso a la interfaz con el evento
-//! [`PROGRESS_EVENT`] y se traduce el resultado.
+//! [`crate::ytdlp`]; aquí se valida la petición, se envían a la interfaz el progreso
+//! ([`PROGRESS_EVENT`]) y los datos del video ([`DETAILS_EVENT`]), y se traduce el resultado.
 
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -11,9 +11,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::engine::{self, Engine};
-use crate::ytdlp::{self, Control, Failure, MediaFormat, Request, Stage, Tools};
+use crate::ytdlp::{
+    self, Control, Failure, MediaFormat, Request, Stage, Tools, Update, VideoDetails,
+};
 
 pub const PROGRESS_EVENT: &str = "download-progress";
+pub const DETAILS_EVENT: &str = "download-details";
 
 /// Intervalo mínimo entre dos eventos de porcentaje (yt-dlp informa muchas veces por segundo).
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
@@ -28,6 +31,7 @@ pub struct Downloads {
 #[serde(rename_all = "camelCase")]
 pub struct Downloaded {
     file_path: String,
+    details: Option<VideoDetails>,
 }
 
 #[derive(Debug, Serialize)]
@@ -111,7 +115,7 @@ pub async fn download_media(
             &tools,
             &request,
             &task_app.state::<Downloads>().control,
-            &mut |stage| reporter.report(stage),
+            &mut |update| reporter.report(update),
         );
         let _ = std::fs::remove_dir_all(&tools.temp_dir);
         result
@@ -120,10 +124,11 @@ pub async fn download_media(
     downloads.busy.store(false, Ordering::Release);
 
     match result {
-        Ok(Ok(path)) => {
-            log::info!("Descarga terminada: {}", path.display());
+        Ok(Ok(saved)) => {
+            log::info!("Descarga terminada: {}", saved.path.display());
             Ok(Downloaded {
-                file_path: path.to_string_lossy().into_owned(),
+                file_path: saved.path.to_string_lossy().into_owned(),
+                details: saved.details,
             })
         }
         Ok(Err(Failure::Cancelled)) => {
@@ -153,8 +158,8 @@ pub fn cancel_download(downloads: State<'_, Downloads>) {
     downloads.control.cancel();
 }
 
-/// Envía las fases a la interfaz sin saturarla: los cambios de fase siempre, el porcentaje como
-/// mucho cada [`PROGRESS_THROTTLE`] (salvo al llegar al 100 %).
+/// Envía el progreso a la interfaz sin saturarla: los datos del video y los cambios de fase
+/// siempre, el porcentaje como mucho cada [`PROGRESS_THROTTLE`] (salvo al llegar al 100 %).
 struct Reporter<'a> {
     app: &'a AppHandle,
     last: Option<Stage>,
@@ -170,9 +175,21 @@ impl<'a> Reporter<'a> {
         }
     }
 
-    fn report(&mut self, stage: Stage) {
+    fn report(&mut self, update: Update) {
+        match update {
+            Update::Details(details) => self.emit(DETAILS_EVENT, &details),
+            Update::Stage(stage) => self.report_stage(stage),
+        }
+    }
+
+    fn report_stage(&mut self, stage: Stage) {
         let due = match (&self.last, &stage) {
-            (Some(Stage::Downloading { percent: previous }), Stage::Downloading { percent }) => {
+            (
+                Some(Stage::Downloading {
+                    percent: previous, ..
+                }),
+                Stage::Downloading { percent, .. },
+            ) => {
                 percent != previous
                     && (*percent >= 100.0 || self.last_sent.elapsed() >= PROGRESS_THROTTLE)
             }
@@ -181,11 +198,15 @@ impl<'a> Reporter<'a> {
         if !due {
             return;
         }
-        if let Err(err) = self.app.emit(PROGRESS_EVENT, &stage) {
-            log::warn!("No se pudo enviar el progreso: {err}");
-        }
+        self.emit(PROGRESS_EVENT, &stage);
         self.last = Some(stage);
         self.last_sent = Instant::now();
+    }
+
+    fn emit(&self, event: &str, payload: &impl Serialize) {
+        if let Err(err) = self.app.emit(event, payload) {
+            log::warn!("No se pudo enviar «{event}» a la interfaz: {err}");
+        }
     }
 }
 

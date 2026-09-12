@@ -1,20 +1,25 @@
-import { Downloader } from "./components/Downloader";
-import { EngineSetup } from "./components/EngineSetup";
-import { useEngineStatus } from "./hooks/useEngineStatus";
-import { retryEngineSetup } from "./lib/engine";
+import { AppShell } from "./components/layout/AppShell";
+import { DownloadScreen } from "./features/download/DownloadScreen";
+import { retryEngineSetup } from "./features/engine/api";
+import { EngineSetupScreen } from "./features/engine/EngineSetupScreen";
+import { useEngineStatus } from "./features/engine/useEngineStatus";
 
 function App() {
   const engine = useEngineStatus();
 
-  // En un arranque normal la comprobación dura milisegundos: no se muestra nada mientras tanto.
-  if (!engine || engine.state === "checking") return null;
-
-  // La interfaz de descarga solo se habilita con el motor listo.
-  if (engine.state !== "ready") {
-    return <EngineSetup status={engine} onRetry={() => void retryEngineSetup()} />;
+  let screen = null;
+  // En un arranque normal la comprobación dura milisegundos: mientras, solo se ve el marco.
+  if (engine && engine.state !== "checking") {
+    // La pantalla de descarga solo se habilita con el motor listo.
+    screen =
+      engine.state === "ready" ? (
+        <DownloadScreen />
+      ) : (
+        <EngineSetupScreen status={engine} onRetry={() => void retryEngineSetup()} />
+      );
   }
 
-  return <Downloader />;
+  return <AppShell>{screen}</AppShell>;
 }
 
 export default App;

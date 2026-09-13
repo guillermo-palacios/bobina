@@ -118,3 +118,15 @@ export const MinusIcon = ({ className }: IconProps) => (
     <path d="M6 12h12" />
   </Icon>
 );
+
+export const MaximizeIcon = ({ className }: IconProps) => (
+  <Icon className={className}>
+    <rect x="4.5" y="4.5" width="15" height="15" />
+  </Icon>
+);
+
+export const RestoreIcon = ({ className }: IconProps) => (
+  <Icon className={className}>
+    <path d="M4.5 8.5v11h11v-11M8.5 8.5V4.5h11v11h-4" />
+  </Icon>
+);

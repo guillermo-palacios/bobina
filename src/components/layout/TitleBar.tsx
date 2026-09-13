@@ -53,15 +53,15 @@ export function TitleBar() {
         <span className="text-sm font-bold tracking-tight">{APP_NAME}</span>
       </div>
       <div className="flex h-full">
+        <WindowButton label="Minimizar" onClick={run(() => getCurrentWindow().minimize())}>
+          <MinusIcon className="size-4" />
+        </WindowButton>
         <WindowButton label={isMaximized ? "Restaurar" : "Maximizar"} onClick={toggleMaximize}>
           {isMaximized ? (
             <RestoreIcon className="size-4" />
           ) : (
             <MaximizeIcon className="size-4" />
           )}
-        </WindowButton>
-        <WindowButton label="Minimizar" onClick={run(() => getCurrentWindow().minimize())}>
-          <MinusIcon className="size-4" />
         </WindowButton>
         <WindowButton label="Cerrar" danger onClick={run(() => getCurrentWindow().close())}>
           <XIcon className="size-4" />
@@ -78,13 +78,18 @@ type WindowButtonProps = {
   children: ReactNode;
 };
 
-/** Botones con el tamaño y los colores de los de Windows 11 (cerrar se pone rojo). */
+/**
+ * Botones con el tamaño y los colores de los de Windows 11 (cerrar se pone rojo).
+ * onMouseDown para el arrastre de la ventana (data-tauri-drag-region en el padre); si no se
+ * detiene aquí, Windows la interpreta como el inicio de un arrastre y el clic no llega al botón.
+ */
 function WindowButton({ label, danger = false, onClick, children }: WindowButtonProps) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
+      onMouseDown={(e) => e.stopPropagation()}
       onClick={onClick}
       className={cx(
         "grid h-full w-12 place-items-center text-zinc-400 transition-colors focus-visible:bg-white/10 focus-visible:outline-none",

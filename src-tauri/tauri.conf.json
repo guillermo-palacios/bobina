@@ -19,7 +19,7 @@
         "minHeight": 600,
         "center": true,
         "decorations": false,
-        "maximizable": false,
+        "maximizable": true,
         "backgroundColor": "#06070b"
       }
     ],

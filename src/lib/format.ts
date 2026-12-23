@@ -1,5 +1,3 @@
-const relativeTime = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
-
 /** Tiempo restante en lenguaje natural ("Quedan unos 20 segundos"); `null` si no se conoce. */
 export function formatEta(seconds: number | null | undefined): string | null {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
@@ -11,32 +9,50 @@ export function formatEta(seconds: number | null | undefined): string | null {
   return hours === 1 ? "Queda una hora" : `Quedan unas ${hours} horas`;
 }
 
-/** Duración de un video: `0:19`, `12:05`, `1:02:03`. */
-export function formatDuration(seconds: number | null | undefined): string | null {
-  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return null;
-  const total = Math.round(seconds);
+/** Como en los reproductores: `0:19`, `12:05`, `1:02:03`. */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
   const secs = String(total % 60).padStart(2, "0");
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
 }
 
-const TIME_UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
-  ["day", 86_400],
-  ["hour", 3_600],
-  ["minute", 60],
-];
+/** Duración de un vídeo; `null` si no se conoce. */
+export const formatDuration = (seconds: number | null | undefined) =>
+  seconds != null && Number.isFinite(seconds) && seconds > 0 ? formatClock(seconds) : null;
 
-/** "ahora mismo", "hace 5 minutos", "ayer"... */
-export function formatRelativeTime(timestamp: number, now = Date.now()): string {
-  const seconds = Math.round((timestamp - now) / 1000);
-  for (const [unit, size] of TIME_UNITS) {
-    if (Math.abs(seconds) >= size) return relativeTime.format(Math.round(seconds / size), unit);
-  }
-  return "ahora mismo";
+/** Lee un momento escrito a mano (`1:23`, `1:02:03`, `83` segundos, `1.23`); `null` si no lo es. */
+export function parseClock(text: string): number | null {
+  const parts = text.trim().split(/[:.,'\s]+/);
+  if (parts.length > 3 || !parts.every((part) => /^\d{1,5}$/.test(part))) return null;
+  return parts.reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+const month = new Intl.DateTimeFormat("es", { month: "long" });
+const monthAndYear = new Intl.DateTimeFormat("es", { month: "long", year: "numeric" });
+
+/** Grupo de la biblioteca al que pertenece una fecha: "Hoy", "Ayer", "Esta semana", "Noviembre"... */
+export function formatPeriod(timestamp: number, now = Date.now()): string {
+  const date = new Date(timestamp);
+  const today = new Date(now);
+  const days = Math.round((startOfDay(today) - startOfDay(date)) / 86_400_000);
+  if (days <= 0) return "Hoy";
+  if (days === 1) return "Ayer";
+  if (days < 7) return "Esta semana";
+  const name = (date.getFullYear() === today.getFullYear() ? month : monthAndYear).format(date);
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 export const formatMegabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
-/** Nombre del archivo de una ruta de Windows (o de cualquier otra). */
-export const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+/** `plural(1, "vídeo", "vídeos")` → "1 vídeo". */
+export const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** Para buscar sin que importen los acentos ni las mayúsculas. */
+export const searchable = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();

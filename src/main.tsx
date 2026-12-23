@@ -1,7 +1,8 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-import App from "./App";
-import "@fontsource-variable/plus-jakarta-sans";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import "@fontsource-variable/hanken-grotesk";
+import { App } from "./App";
+import { importFromGrabo } from "./features/library/importFromGrabo";
 import "./styles/app.css";
 
 // En la app instalada no tiene sentido el menú contextual del navegador (Recargar, Imprimir...),
@@ -12,8 +13,11 @@ if (import.meta.env.PROD) {
   });
 }
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
+const root = createRoot(document.getElementById("root") as HTMLElement);
+void importFromGrabo().finally(() =>
+  root.render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  ),
 );

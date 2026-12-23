@@ -13,11 +13,28 @@ mod process;
 mod queue;
 mod ytdlp;
 
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::webview::PageLoadEvent;
+use tauri::{Emitter, LogicalSize, Manager, WebviewWindow, WindowEvent};
 use tauri_plugin_log::{RotationStrategy, TimezoneStrategy};
 
 /// La persona quiere cerrar la ventana con descargas a medias: la interfaz le pregunta.
 const CLOSE_REQUESTED_EVENT: &str = "close-requested";
+
+/// En pantallas pequeñas (o con el texto de Windows ampliado) la ventana no cabría entera.
+fn fit_to_screen(window: &WebviewWindow) -> tauri::Result<()> {
+    let Some(monitor) = window.current_monitor()? else {
+        return Ok(());
+    };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area().size.to_logical::<f64>(scale);
+    let size = window.inner_size()?.to_logical::<f64>(scale);
+    if size.width > area.width || size.height > area.height {
+        let (width, height) = (size.width.min(area.width), size.height.min(area.height));
+        window.set_size(LogicalSize::new(width, height))?;
+        window.center()?;
+    }
+    Ok(())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -55,7 +72,18 @@ pub fn run() {
             let library = app.path().app_data_dir()?.join("biblioteca.json");
             app.manage(library::Library::open(library));
             engine::init(app.handle())?;
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(err) = fit_to_screen(&window) {
+                    log::warn!("No se pudo ajustar la ventana a la pantalla: {err}");
+                }
+            }
             Ok(())
+        })
+        // La ventana nace oculta y se enseña ya dibujada, sin un destello en blanco.
+        .on_page_load(|webview, page| {
+            if page.event() == PageLoadEvent::Finished {
+                let _ = webview.window().show();
+            }
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

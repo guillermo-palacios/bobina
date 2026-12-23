@@ -294,7 +294,9 @@ pub fn is_update_due(yt_dlp: &Path) -> bool {
 /// El progreso llega muchas veces por segundo, y las direcciones de descarga llevan la IP del
 /// usuario: ninguna de las dos cosas se guarda en el registro.
 fn log_line(line: &str) {
-    if !output::is_progress(line) && !line.contains("googlevideo.com") {
+    // ffmpeg describe cada pista con decenas de líneas sangradas o con la forma `[x @ 0000...]`.
+    let ffmpeg_details = line.starts_with(char::is_whitespace) || line.contains(" @ 0");
+    if !output::is_progress(line) && !ffmpeg_details && !line.contains("googlevideo.com") {
         log::info!("yt-dlp: {line}");
     }
 }

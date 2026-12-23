@@ -1,44 +1,39 @@
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { cx } from "../../lib/cx";
+import type { MediaFormat } from "../../lib/media";
+import { MISSING_THUMBNAIL_WIDTH, thumbnailSources } from "../../lib/thumbnails";
 import { MusicIcon, VideoIcon } from "./icons";
 
 type Props = {
-  src: string | null | undefined;
+  src: string | null;
+  size?: "small" | "large";
   /** Decide el icono de repuesto si no hay imagen. */
-  kind: "video" | "audio";
-  /** Mientras se buscan los datos del video. */
-  loading?: boolean;
+  format?: MediaFormat;
   className?: string;
 };
 
-/** Miniatura 16:9; si falta o no carga (sin internet, otra web...), un repuesto con la marca. */
-export function Thumbnail({ src, kind, loading = false, className }: Props) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showImage = Boolean(src) && src !== failedSrc;
-  const FallbackIcon = kind === "audio" ? MusicIcon : VideoIcon;
-
+/** Miniatura; si no carga (sin internet, otra web...), una versión más pequeña o un icono. */
+export function Thumbnail({ src, size = "small", format = "video", className }: Props) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const source = thumbnailSources(src, size).find((candidate) => !failed.includes(candidate));
+  if (!source) {
+    return <span className={cx("thumbnail thumbnail-empty", className)}>{format === "audio" ? <MusicIcon /> : <VideoIcon />}</span>;
+  }
+  const discard = () => setFailed((list) => [...list, source]);
+  const check = (event: SyntheticEvent<HTMLImageElement>) => {
+    if (event.currentTarget.naturalWidth === MISSING_THUMBNAIL_WIDTH) discard();
+  };
   return (
-    <div className={cx("relative aspect-video overflow-hidden rounded-xl bg-ink-800", className)}>
-      {showImage ? (
-        <img
-          src={src ?? undefined}
-          alt=""
-          draggable={false}
-          referrerPolicy="no-referrer"
-          onError={() => setFailedSrc(src ?? null)}
-          className="size-full object-cover"
-        />
-      ) : (
-        <div
-          className={cx(
-            "grid size-full place-items-center bg-linear-to-br from-sky-500/25 to-violet-600/25",
-            loading && "animate-pulse",
-          )}
-        >
-          <FallbackIcon className="size-1/3 text-white/50" />
-        </div>
-      )}
-      <div className="pointer-events-none absolute inset-0 rounded-xl ring-1 ring-white/10 ring-inset" />
-    </div>
+    <img
+      key={source}
+      className={cx("thumbnail", className)}
+      src={source}
+      alt=""
+      loading={size === "small" ? "lazy" : "eager"}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={discard}
+      onLoad={check}
+    />
   );
 }

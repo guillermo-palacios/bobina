@@ -1,14 +1,13 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -32,7 +31,10 @@ export default defineConfig(() => ({
     },
   },
 
-  // Tests de la lógica pura (enlaces, formatos, fases...): no necesitan navegador ni Tauri.
+  // La app solo se abre en WebView2, que se actualiza con Windows.
+  build: { target: "chrome120", chunkSizeWarningLimit: 900 },
+
+  // Tests de la lógica pura (enlaces, formatos, cola...): no necesitan navegador ni Tauri.
   test: {
     include: ["src/**/*.test.ts"],
     environment: "node",

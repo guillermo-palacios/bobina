@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isYouTubeLink, linkState, parseLink, shortLink } from "./links";
+import { isYouTubeLink, parseLink } from "./links";
 
 describe("parseLink", () => {
   it("acepta lo que suele pegar un usuario", () => {
@@ -32,21 +32,5 @@ describe("isYouTubeLink", () => {
   it("no confunde otros dominios", () => {
     expect(isYouTubeLink("https://vimeo.com/123")).toBe(false);
     expect(isYouTubeLink("https://notyoutube.com/watch?v=x")).toBe(false);
-  });
-});
-
-describe("linkState", () => {
-  it("clasifica el contenido del campo", () => {
-    expect(linkState("")).toBe("empty");
-    expect(linkState("youtu.be/x")).toBe("youtube");
-    expect(linkState("https://vimeo.com/123")).toBe("web");
-    expect(linkState("hola que tal")).toBe("invalid");
-  });
-});
-
-describe("shortLink", () => {
-  it("quita el protocolo y el www", () => {
-    expect(shortLink("https://www.youtube.com/watch?v=jNQXAC9IVRw")).toBe("youtube.com/watch?v=jNQXAC9IVRw");
-    expect(shortLink("https://youtu.be/jNQXAC9IVRw")).toBe("youtu.be/jNQXAC9IVRw");
   });
 });

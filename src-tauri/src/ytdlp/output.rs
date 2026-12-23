@@ -1,6 +1,7 @@
 //! Lectura del progreso que escriben yt-dlp y ffmpeg.
 
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Serialize;
@@ -55,6 +56,8 @@ pub struct OutputParser {
     part: usize,
     /// Duración del recorte: entonces descarga ffmpeg, y el progreso se mide en tiempo.
     clip_seconds: Option<f64>,
+    /// Primer aviso de ffmpeg, que no dice cuánto falta: se calcula con el ritmo que lleva.
+    clip_started: Option<Instant>,
 }
 
 impl OutputParser {
@@ -84,8 +87,9 @@ impl OutputParser {
             let eta = caps.get(2).and_then(|eta| parse_clock(eta.as_str()));
             Some(self.downloading(percent, eta))
         } else if let Some(seconds) = self.clip_seconds {
-            let done = ffmpeg_seconds(line)?;
-            Some(self.downloading(done / seconds * 100.0, None))
+            let done = ffmpeg_seconds(line)? / seconds;
+            let elapsed = self.clip_started.get_or_insert_with(Instant::now).elapsed();
+            Some(self.downloading(done * 100.0, remaining(done, elapsed)))
         } else if line.starts_with("[Merger]") {
             Some(Stage::Merging)
         } else if line.starts_with("[ExtractAudio]") {
@@ -111,6 +115,12 @@ impl OutputParser {
             eta_seconds,
         }
     }
+}
+
+/// Segundos que faltan si se mantiene el ritmo; `None` mientras es pronto para saberlo.
+fn remaining(done: f64, elapsed: Duration) -> Option<u32> {
+    let reliable = elapsed >= Duration::from_secs(2) && (0.05..=1.0).contains(&done);
+    reliable.then(|| (elapsed.as_secs_f64() * (1.0 - done) / done).ceil() as u32)
 }
 
 /// Segundos ya procesados según una línea de progreso de ffmpeg.
@@ -213,6 +223,15 @@ mod tests {
         assert!(is_progress(line));
         // Sin recorte, esas líneas no significan nada.
         assert_eq!(OutputParser::default().parse(line), None);
+    }
+
+    #[test]
+    fn estimates_the_time_left_from_the_pace() {
+        let seconds = Duration::from_secs;
+        assert_eq!(remaining(0.25, seconds(10)), Some(30));
+        assert_eq!(remaining(1.0, seconds(10)), Some(0));
+        assert_eq!(remaining(0.25, seconds(1)), None);
+        assert_eq!(remaining(0.01, seconds(10)), None);
     }
 
     #[test]

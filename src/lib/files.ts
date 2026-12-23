@@ -18,7 +18,7 @@ export function describeOpenError(err: unknown): string {
     case "missing":
       return "Ese archivo ya no está en su carpeta. Puede que se haya movido o borrado.";
     case "notMedia":
-      return "Ese archivo no es un video ni un audio.";
+      return "Ese archivo no es un vídeo ni música.";
     default:
       return "Windows no ha podido abrir el archivo.";
   }

@@ -2,6 +2,10 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Cuánto se espera a que otro programa suelte el archivo.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Mueve `file` a `dest_dir`. Si ya hay uno con ese nombre, lo llama «Título (2)», «Título (3)»...
 /// `suffix` se añade al título (p. ej., « (fragmento)»).
@@ -25,7 +29,7 @@ pub fn place(file: &Path, dest_dir: &Path, suffix: &str) -> io::Result<PathBuf> 
 }
 
 fn move_file(from: &Path, to: &Path) -> io::Result<()> {
-    match std::fs::rename(from, to) {
+    match rename(from, to) {
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {}
         result => return result,
     }
@@ -33,7 +37,7 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     let mut partial = to.as_os_str().to_owned();
     partial.push(".part");
     let partial = PathBuf::from(partial);
-    let copied = std::fs::copy(from, &partial).and_then(|_| std::fs::rename(&partial, to));
+    let copied = std::fs::copy(from, &partial).and_then(|_| rename(&partial, to));
     if copied.is_err() {
         let _ = std::fs::remove_file(&partial);
     } else {
@@ -42,10 +46,49 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     copied
 }
 
+/// El antivirus o OneDrive pueden tener abierto un archivo recién creado: se espera a que acaben.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    const SHARING_VIOLATION: i32 = 32;
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(err)
+                if err.raw_os_error() == Some(SHARING_VIOLATION) && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn waits_for_the_antivirus_to_let_go() {
+        let root = std::env::temp_dir().join(format!("bobina-ocupado-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let (from, to) = (root.join("a.mp3"), root.join("b.mp3"));
+        fs::write(&from, "a").unwrap();
+        let busy = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&from)
+            .unwrap();
+        assert!(fs::rename(&from, &to).is_err());
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(busy);
+        });
+        rename(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "a");
+        scan.join().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn never_overwrites_a_file_with_the_same_name() {

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { warn } from "@tauri-apps/plugin-log";
 import { cx } from "../../lib/cx";
-import type { Deck3D, DeckTheme } from "./Deck3D";
+import type { DeckMessage, DeckReply } from "./deck.worker";
+import type { DeckTheme } from "./Deck3D";
+import { screenRect } from "./layout";
 
 type Props = {
   /** De 0 a 1: cuánta cinta ha pasado de una bobina a la otra. */
@@ -14,78 +16,88 @@ type Props = {
   children: ReactNode;
 };
 
-/** `plain`: sin 3D (no hay gráfica o no puede con ello); la pantalla se ve igual, sobre la chapa lisa. */
-type Mode = "loading" | "ready" | "plain";
-
-/** La pletina, con su pantalla en el centro. */
+/** La página se puede usar desde el principio; las bobinas aparecen cuando están listas. */
 export function Deck({ progress, running, theme, hidden, children }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const screen = useRef<HTMLDivElement>(null);
-  const [deck, setDeck] = useState<Deck3D | null>(null);
-  const [mode, setMode] = useState<Mode>("loading");
-  // Cambia si Windows reinicia la gráfica (al suspender, al actualizar su controlador...).
-  const [generation, setGeneration] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  // Cada `generation` es un dibujo nuevo, al que hay que contárselo todo otra vez.
+  const { ready, send, generation } = useDeckWorker(host);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = host.current;
     if (!container) return;
-    let scene: Deck3D | null = null;
-    let alive = true;
-    const canvas = document.createElement("canvas");
-    canvas.setAttribute("aria-hidden", "true");
-    canvas.addEventListener("webglcontextlost", () => {
-      if (alive) setGeneration((current) => current + 1);
-    });
-    container.prepend(canvas);
-    const place = () => {
-      if (!scene || !screen.current || !container.clientWidth) return;
-      scene.resize(container.clientWidth, container.clientHeight);
-      const rect = scene.screenRect();
-      Object.assign(screen.current.style, {
-        left: `${rect.x}px`,
-        top: `${rect.y}px`,
-        width: `${rect.width}px`,
-        height: `${rect.height}px`,
-        clipPath: rect.clipPath,
-      });
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = container;
+      if (width && height) setSize({ width, height });
     };
-    const observer = new ResizeObserver(place);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
 
-    // La letra se graba en el metal, así que tiene que haberse cargado antes.
-    Promise.all([import("./Deck3D"), document.fonts.load("600 20px 'Hanken Grotesk Variable'")])
-      .then(([module]) => {
-        if (!alive) return;
-        scene = new module.Deck3D(canvas);
-        place();
-        observer.observe(container);
-        setDeck(scene);
-        setMode("ready");
-      })
-      .catch((err) => {
-        if (!alive) return;
-        void warn(`Pletina sin 3D: ${err}`);
-        screen.current?.removeAttribute("style");
-        setMode("plain");
-      });
-
+  useEffect(() => send({ type: "size", ...size }), [send, generation, size]);
+  useEffect(() => send({ type: "theme", theme }), [send, generation, theme]);
+  useEffect(() => send({ type: "motion", motion: { progress, running } }), [send, generation, progress, running]);
+  useEffect(() => {
+    const calm = matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => {
+      const environment = {
+        visible: !hidden,
+        focused: document.hasFocus(),
+        reducedMotion: calm.matches,
+        pixelRatio: devicePixelRatio,
+      };
+      send({ type: "environment", environment });
+    };
+    update();
+    const events = ["focus", "blur", "resize"];
+    for (const event of events) window.addEventListener(event, update);
+    calm.addEventListener("change", update);
     return () => {
-      alive = false;
-      observer.disconnect();
-      scene?.dispose();
-      canvas.remove();
-      setDeck(null);
+      for (const event of events) window.removeEventListener(event, update);
+      calm.removeEventListener("change", update);
     };
-  }, [generation]);
-
-  useEffect(() => deck?.setTheme(theme), [deck, theme]);
-  useEffect(() => deck?.setVisible(!hidden), [deck, hidden]);
-  useEffect(() => deck?.setState({ progress, running }), [deck, progress, running]);
+  }, [send, generation, hidden]);
 
   return (
-    <div ref={host} className={cx("deck", `deck-${mode}`)} hidden={hidden}>
-      <div ref={screen} className="screen">
+    <div ref={host} className={cx("deck", ready && "deck-ready")} hidden={hidden}>
+      <div className="screen" style={size.width ? screenRect(size.width, size.height) : undefined}>
         {children}
       </div>
     </div>
   );
+}
+
+/** Pone el lienzo en la página y deja que lo dibuje otro hilo. Sin 3D, queda la chapa lisa. */
+function useDeckWorker(host: RefObject<HTMLDivElement | null>) {
+  const worker = useRef<Worker | null>(null);
+  const send = useCallback((message: DeckMessage) => worker.current?.postMessage(message), []);
+  const [ready, setReady] = useState(false);
+  // Cambia si Windows reinicia la gráfica (al suspender, al actualizar su controlador...).
+  const [generation, setGeneration] = useState(0);
+
+  useEffect(() => {
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    host.current?.prepend(canvas);
+    const drawing = new Worker(new URL("./deck.worker.ts", import.meta.url), { type: "module" });
+    drawing.onmessage = ({ data }: MessageEvent<DeckReply>) => {
+      if (data.type === "ready") setReady(true);
+      else if (data.type === "lost") setGeneration((previous) => previous + 1);
+      else void warn(`Pletina sin 3D: ${data.reason}`);
+    };
+    drawing.onerror = (event) => void warn(`Pletina sin 3D: ${event.message}`);
+    const offscreen = canvas.transferControlToOffscreen();
+    const start: DeckMessage = { type: "start", canvas: offscreen };
+    drawing.postMessage(start, [offscreen]);
+    worker.current = drawing;
+    return () => {
+      drawing.terminate();
+      canvas.remove();
+      setReady(false);
+    };
+  }, [generation, host]);
+
+  return { ready, send, generation };
 }

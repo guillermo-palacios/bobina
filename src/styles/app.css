@@ -322,27 +322,12 @@ svg {
   opacity: 1;
 }
 
-.deck-plain canvas {
-  display: none;
-}
-
 .screen {
   position: absolute;
   overflow: hidden;
   background: #060707;
   color: #f3f3f1;
   container-type: size;
-}
-
-.deck-loading .screen {
-  visibility: hidden;
-}
-
-.deck-plain .screen {
-  inset: 9% 0;
-  width: min(46%, 640px);
-  margin: auto;
-  border-radius: 10px;
 }
 
 /* Brillo del cristal. */

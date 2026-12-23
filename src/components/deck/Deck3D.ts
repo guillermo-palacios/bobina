@@ -6,18 +6,18 @@
  * gira; parada, no dibuja nada.
  */
 import * as THREE from "three";
+import { aimCamera } from "./camera";
+import { deckLayout, SCREEN } from "./layout";
 import { extrude, lathe, polar, reelWindow, roundedRect, simplify, uvInCentimetres } from "./shapes";
 import { GUIDE_RADIUS, GUIDE_Y, HUB_RADIUS, REEL_RADIUS, tapePath, woundRadii } from "./tape";
 import { brushed, centered, contactShadow, lettering, radialDirections, rings, studioReflections } from "./textures";
 
 export type DeckTheme = "light" | "dark";
-export type ScreenRect = { x: number; y: number; width: number; height: number; clipPath: string };
+/** `progress` de 0 a 1. */
+export type DeckMotion = { progress: number; running: boolean };
+/** Lo que la escena necesita saber de la ventana, que desde su hilo no puede preguntar. */
+export type DeckEnvironment = { visible: boolean; focused: boolean; reducedMotion: boolean; pixelRatio: number };
 
-const REEL_Y = 1.5;
-/** Alto de escena que se ve, sea cual sea el tamaño de la ventana. */
-const VIEW_HEIGHT = 32.6;
-const VIEW_TILT = 0.36;
-const SCREEN = { maxWidth: 44, height: 17.6, y: 5.2 };
 /** Centímetros de cinta por segundo. */
 const TAPE_SPEED = 19;
 const ARM = (Math.PI * 2) / 3;
@@ -83,10 +83,8 @@ function createMaterials() {
 export class Deck3D {
   readonly #renderer: THREE.WebGLRenderer;
   readonly #scene = new THREE.Scene();
-  readonly #camera = new THREE.PerspectiveCamera(6, 1, 150, 480);
-  readonly #reflections: THREE.WebGLRenderTarget;
+  readonly #camera = new THREE.PerspectiveCamera();
   readonly #materials: Materials;
-  readonly #reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   /** Chapa y sombras de contacto. */
   readonly #base: THREE.Mesh[] = [];
@@ -106,16 +104,13 @@ export class Deck3D {
 
   #width = 0;
   #height = 0;
-  #reelX = 0;
-  #reelY = REEL_Y;
-  #reelScale = 1;
-  #guideX = 0;
-  #screenWidth = 0;
+  #layout = deckLayout(1);
   #pixelRatio = 1.5;
   #slowFrames = 0;
   #tooSlow = false;
 
-  #visible = true;
+  #environment: DeckEnvironment = { visible: true, focused: true, reducedMotion: false, pixelRatio: 1 };
+  #onFirstFrame: (() => void) | undefined;
   #progress = 0;
   #targetProgress = 0;
   #speed = 0;
@@ -128,7 +123,8 @@ export class Deck3D {
   #photoIsOld = true;
 
   /** Lanza una excepción si el equipo no puede dibujar en 3D con soltura. */
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: OffscreenCanvas, onFirstFrame: () => void) {
+    this.#onFirstFrame = onFirstFrame;
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -140,8 +136,7 @@ export class Deck3D {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     this.#renderer = renderer;
-    this.#reflections = studioReflections(renderer);
-    this.#scene.environment = this.#reflections.texture;
+    this.#scene.environment = studioReflections(renderer).texture;
     this.#materials = createMaterials();
     this.#scene.add(this.#fixed, this.#rollers);
 
@@ -176,11 +171,11 @@ export class Deck3D {
     this.#requestFrame();
   }
 
-  /** `progress` de 0 a 1. Al retroceder (otra descarga), la cinta se rebobina a la vista. */
-  setState({ progress, running }: { progress: number; running: boolean }) {
+  /** Al retroceder (otra descarga), la cinta se rebobina a la vista. */
+  setMotion({ progress, running }: DeckMotion) {
     this.#targetProgress = THREE.MathUtils.clamp(progress, 0, 1);
     this.#targetSpeed = running ? 1 : 0;
-    if (this.#reducedMotion.matches || (this.#lastTime === undefined && !running)) {
+    if (this.#environment.reducedMotion || (this.#lastTime === undefined && !running)) {
       this.#progress = this.#targetProgress;
     }
     const glow = running ? 2.2 : 0;
@@ -191,8 +186,8 @@ export class Deck3D {
     this.#requestFrame();
   }
 
-  setVisible(visible: boolean) {
-    this.#visible = visible;
+  setEnvironment(environment: DeckEnvironment) {
+    this.#environment = environment;
     this.#lastTime = undefined;
     this.#requestFrame();
   }
@@ -203,42 +198,10 @@ export class Deck3D {
     this.#height = height;
     this.#renderer.setPixelRatio(this.#pixelRatio);
     this.#renderer.setSize(width, height, false);
-    this.#aimCamera(width / height);
+    aimCamera(this.#camera, width / height);
     this.#arrange(width / height);
     this.#photoIsOld = true;
     this.#requestFrame();
-  }
-
-  /** Dónde cae la pantalla, en píxeles, para colocar encima el texto con su misma forma. */
-  screenRect(): ScreenRect {
-    const corner = new THREE.Vector3();
-    const outline = roundedRect(this.#screenWidth - 0.5, SCREEN.height - 0.5, 0.65)
-      .getPoints(8)
-      .map((point) => {
-        corner.set(point.x, point.y + SCREEN.y, 0.34).project(this.#camera);
-        return [((corner.x + 1) / 2) * this.#width, ((1 - corner.y) / 2) * this.#height];
-      });
-    const xs = outline.map(([x]) => x);
-    const ys = outline.map(([, y]) => y);
-    const [x, y] = [Math.min(...xs), Math.min(...ys)];
-    const points = outline.map(([px, py]) => `${(px - x).toFixed(2)}px ${(py - y).toFixed(2)}px`);
-    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y, clipPath: `polygon(${points.join()})` };
-  }
-
-  dispose() {
-    cancelAnimationFrame(this.#frame);
-    this.#visible = false;
-    this.#scene.traverse((object) => {
-      if (object instanceof THREE.Mesh) object.geometry.dispose();
-    });
-    for (const material of Object.values(this.#materials)) {
-      for (const value of Object.values(material)) if (value instanceof THREE.Texture) value.dispose();
-      material.dispose();
-    }
-    this.#photo?.dispose();
-    this.#reflections.dispose();
-    this.#renderer.dispose();
-    this.#renderer.forceContextLoss();
   }
 
   /* ── Construcción ── */
@@ -428,23 +391,9 @@ export class Deck3D {
 
   /* ── Colocación según el tamaño de la ventana ── */
 
-  #aimCamera(aspect: number) {
-    const camera = this.#camera;
-    const distance = VIEW_HEIGHT / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    camera.aspect = aspect;
-    camera.position.set(0, -Math.sin(VIEW_TILT) * distance - 0.2, Math.cos(VIEW_TILT) * distance);
-    camera.lookAt(0, -0.2, 0);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-  }
-
   #arrange(aspect: number) {
-    const viewWidth = VIEW_HEIGHT * aspect;
-    // En ventanas estrechas las bobinas encogen para dejar sitio a la pantalla.
-    const scale = (this.#reelScale = THREE.MathUtils.clamp(0.76 + (aspect - 2.5) * 1.15, 0.76, 1));
-    const radius = REEL_RADIUS * scale;
-    const x = (this.#reelX = Math.max(viewWidth / 2 - radius - 1.55, radius + 8.15));
-    const y = (this.#reelY = REEL_Y + (1 - scale) * 9);
+    this.#layout = deckLayout(aspect);
+    const { viewWidth, reelX: x, reelY: y, reelScale: scale, guideX, screenWidth: width } = this.#layout;
     [this.#supply, this.#takeUp].forEach((reel, i) => {
       const side = i ? 1 : -1;
       reel.group.position.set(side * x, y, 0);
@@ -458,12 +407,10 @@ export class Deck3D {
       if (part instanceof THREE.Mesh) part.geometry.dispose();
       this.#screenFrame.remove(part);
     }
-    const width = (this.#screenWidth = Math.min(2 * (x - radius) - 3.2, SCREEN.maxWidth));
     this.#mesh(extrude(roundedRect(width + 0.7, SCREEN.height + 0.7, 1.15), 0.12, 0.12), this.#materials.edge, this.#screenFrame, 0.02);
     this.#mesh(extrude(roundedRect(width, SCREEN.height, 0.85), 0.2, 0.06), this.#materials.glass, this.#screenFrame, 0.08, false);
     this.#screenFrame.position.y = SCREEN.y;
 
-    const guideX = (this.#guideX = Math.max(Math.min(x - radius + 0.9, 16), 10.4));
     this.#guides[0].position.set(-guideX, GUIDE_Y, 0);
     this.#guides[1].position.set(guideX, GUIDE_Y, 0);
     this.#capstan.visible = this.#pinchRoller.visible = guideX > 13.2;
@@ -483,8 +430,8 @@ export class Deck3D {
     this.#supply.setRadius(supply);
     this.#takeUp.setRadius(takeUp);
 
-    const [x, y, scale] = [this.#reelX, this.#reelY, this.#reelScale];
-    const path = tapePath({ x: -x, y, r: supply * scale }, { x, y, r: takeUp * scale }, this.#guideX);
+    const { reelX: x, reelY: y, reelScale: scale, guideX } = this.#layout;
+    const path = tapePath({ x: -x, y, r: supply * scale }, { x, y, r: takeUp * scale }, guideX);
     const position: number[] = [];
     const index: number[] = [];
     for (const side of [path.left, path.right]) {
@@ -540,14 +487,14 @@ export class Deck3D {
   }
 
   #requestFrame() {
-    if (!this.#frame && this.#visible && this.#width) {
+    if (!this.#frame && this.#environment.visible && this.#width) {
       this.#frame = requestAnimationFrame((time) => this.#draw(time));
     }
   }
 
   #draw(time: number) {
     this.#frame = 0;
-    const focused = document.hasFocus();
+    const { focused, reducedMotion } = this.#environment;
     // Sin el foco basta con la mitad de cuadros: quien mira está haciendo otra cosa.
     if (!focused && this.#speed && this.#lastTime !== undefined && time - this.#lastTime < 30) {
       return this.#requestFrame();
@@ -564,12 +511,14 @@ export class Deck3D {
     if (rewinding) this.#progress = Math.max(this.#targetProgress, this.#progress - dt * 1.5);
     else this.#progress += Math.abs(pending) < 5e-4 ? pending : pending * Math.min(1, dt * 5);
     this.#wind();
-    if (!this.#reducedMotion.matches) this.#spin((rewinding ? -4.5 : this.#speed) * TAPE_SPEED * dt);
+    if (!reducedMotion) this.#spin((rewinding ? -4.5 : this.#speed) * TAPE_SPEED * dt);
 
     const moving = this.#speed > 0 || this.#targetSpeed > 0 || this.#progress !== this.#targetProgress;
     this.#adjustResolution(moving);
     if (this.#photoIsOld || Math.abs(this.#progress - this.#photoProgress) > 0.02) this.#photograph();
     this.#renderer.render(this.#scene, this.#camera);
+    this.#onFirstFrame?.();
+    this.#onFirstFrame = undefined;
     if (moving) this.#requestFrame();
     else this.#lastTime = undefined;
   }
@@ -577,8 +526,8 @@ export class Deck3D {
   /** Avanza la cinta `length` centímetros: cada pieza gira según su radio, como en la realidad. */
   #spin(length: number) {
     if (!length) return;
-    this.#supply.spinning.rotation.z += length / (this.#supply.radius * this.#reelScale);
-    this.#takeUp.spinning.rotation.z += length / (this.#takeUp.radius * this.#reelScale);
+    this.#supply.spinning.rotation.z += length / (this.#supply.radius * this.#layout.reelScale);
+    this.#takeUp.spinning.rotation.z += length / (this.#takeUp.radius * this.#layout.reelScale);
     for (const guide of this.#guides) guide.rotation.z += length / GUIDE_RADIUS;
     this.#pinchRoller.rotation.z -= length / 1.42;
   }
@@ -591,7 +540,7 @@ export class Deck3D {
   }
 
   #adjustResolution(moving: boolean) {
-    const screen = devicePixelRatio;
+    const screen = this.#environment.pixelRatio;
     const still = Math.min(2.5, Math.max(2, screen * 1.5));
     const running = this.#tooSlow ? 1 : Math.min(2, Math.max(1.5, screen));
     const ratio = moving ? running : still;

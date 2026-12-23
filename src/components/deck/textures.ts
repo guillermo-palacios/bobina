@@ -1,14 +1,12 @@
 /** Texturas y luces de la pletina. Todo se dibuja por código: no hay ni una imagen que cargar. */
 import * as THREE from "three";
 
-export const LETTERING = "'Hanken Grotesk Variable','Segoe UI',sans-serif";
+export const LETTERING_FONT = "Hanken Grotesk";
 
-type Paint = (g: CanvasRenderingContext2D, width: number, height: number) => void;
+type Paint = (g: OffscreenCanvasRenderingContext2D, width: number, height: number) => void;
 
-export function canvasTexture(width: number, height: number, paint: Paint): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+export function canvasTexture(width: number, height: number, paint: Paint): THREE.Texture {
+  const canvas = new OffscreenCanvas(width, height);
   const g = canvas.getContext("2d");
   if (g) paint(g, width, height);
   const texture = new THREE.CanvasTexture(canvas);
@@ -28,7 +26,7 @@ function random(seed: number): () => number {
 const gray = (value: number, alpha: number) => `rgba(${value},${value},${value},${alpha})`;
 
 /** Metal cepillado: rayas horizontales finísimas de largo variable. */
-export function brushed(): THREE.CanvasTexture {
+export function brushed(): THREE.Texture {
   const texture = canvasTexture(1024, 1024, (g, w, h) => {
     const next = random(7);
     g.fillStyle = "#808080";
@@ -118,13 +116,13 @@ export const contactShadow = () =>
 type Line = { text: string; size: number; weight: number; spacing: number; y: number };
 
 /** Texto impreso o grabado sobre una pieza. */
-export function lettering(color: string, lines: Line[]): THREE.CanvasTexture {
+export function lettering(color: string, lines: Line[]): THREE.Texture {
   const texture = canvasTexture(1024, 256, (g, w, h) => {
     g.fillStyle = color;
     g.textAlign = "center";
     g.textBaseline = "middle";
     for (const line of lines) {
-      g.font = `${line.weight} ${line.size}px ${LETTERING}`;
+      g.font = `${line.weight} ${line.size}px "${LETTERING_FONT}", "Segoe UI", sans-serif`;
       g.letterSpacing = `${line.spacing}px`;
       g.fillText(line.text, w / 2, h * line.y);
     }

@@ -1,7 +1,7 @@
 [package]
-name = "grabo"
-version = "0.2.0"
-description = "Grabo: guarda videos y música de YouTube en un clic"
+name = "bobina"
+version = "2.0.0"
+description = "Bobina: guarda vídeos y música de YouTube"
 authors = ["Guillermo Palacios"]
 edition = "2021"
 
@@ -11,7 +11,7 @@ edition = "2021"
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "grabo_lib"
+name = "bobina_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -32,6 +32,7 @@ thiserror = "2.0.20"
 tauri-plugin-log = "2"
 regex = "1.13.1"
 tauri-plugin-clipboard-manager = "2"
+tauri-plugin-notification = "2"
 
 # El enlazador MSVC informa (en español) de que crea la import library del cdylib; no es un problema.
 [lints.rust]

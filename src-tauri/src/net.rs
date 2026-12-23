@@ -13,7 +13,7 @@ const ATTEMPTS: u32 = 3;
 
 pub fn client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
-        .user_agent(concat!("Grabo/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Bobina/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
         // Sin límite total (con una conexión lenta una descarga grande tarda), pero sí si dejan de llegar datos.
         .read_timeout(Duration::from_secs(60))

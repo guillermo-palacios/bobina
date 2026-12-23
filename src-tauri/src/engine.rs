@@ -20,6 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::error::AppError;
 use crate::net::{self, DownloadProgress};
+use crate::ytdlp::{self, Control, ToolLock, Tools};
 use crate::{archive, process};
 
 /// Evento con el que se notifica al frontend cada cambio de estado.
@@ -37,8 +38,8 @@ enum Package {
     Zip(fn(&str) -> bool),
 }
 
-pub const YT_DLP_EXE: &str = "yt-dlp.exe";
-pub const DENO_EXE: &str = "deno.exe";
+const YT_DLP_EXE: &str = "yt-dlp.exe";
+const DENO_EXE: &str = "deno.exe";
 
 struct Component {
     name: &'static str,
@@ -130,6 +131,8 @@ pub struct EngineSnapshot {
 
 pub struct Engine {
     bin_dir: PathBuf,
+    tools: Tools,
+    lock: ToolLock,
     client: reqwest::Client,
     snapshot: Mutex<EngineSnapshot>,
     /// Hay una instalación en curso (evita lanzar dos a la vez).
@@ -137,8 +140,12 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn bin_dir(&self) -> &Path {
-        &self.bin_dir
+    pub fn tools(&self) -> &Tools {
+        &self.tools
+    }
+
+    pub fn lock(&self) -> &ToolLock {
+        &self.lock
     }
 
     /// Instalado y sin ningún ejecutable desaparecido desde entonces (p. ej., por el antivirus).
@@ -175,8 +182,18 @@ impl Engine {
 /// Registra el estado del motor y lanza en segundo plano la comprobación/instalación.
 pub fn init(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let bin_dir = app.path().app_data_dir()?.join("bin");
+    let tools = Tools {
+        yt_dlp: bin_dir.join(YT_DLP_EXE),
+        ffmpeg_dir: bin_dir.clone(),
+        deno: bin_dir.join(DENO_EXE),
+        temp_dir: app.path().app_cache_dir()?.join("partial"),
+    };
+    // Restos de una descarga que se cortó al apagar el ordenador.
+    let _ = std::fs::remove_dir_all(&tools.temp_dir);
     app.manage(Engine {
         bin_dir,
+        tools,
+        lock: ToolLock::default(),
         client: net::client()?,
         snapshot: Mutex::new(EngineSnapshot {
             revision: 0,
@@ -210,7 +227,10 @@ fn spawn_setup(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let engine = app.state::<Engine>();
         let status = match install_missing(&app, &engine).await {
-            Ok(()) => EngineStatus::Ready,
+            Ok(()) => {
+                keep_updated(&engine);
+                EngineStatus::Ready
+            }
             Err(err) => {
                 log::error!("No se pudo preparar el motor: {err}");
                 EngineStatus::Failed {
@@ -220,6 +240,22 @@ fn spawn_setup(app: AppHandle) {
         };
         engine.set_status(&app, status);
         engine.busy.store(false, Ordering::Release);
+    });
+}
+
+/// Cada pocos días comprueba en segundo plano si hay una versión nueva de yt-dlp. Así los cambios de
+/// YouTube casi nunca llegan a notarse. Si justo entonces se pega un enlace, la consulta espera a
+/// que termine.
+fn keep_updated(engine: &Engine) {
+    if !ytdlp::is_update_due(&engine.tools.yt_dlp) {
+        return;
+    }
+    let (tools, lock) = (engine.tools.clone(), engine.lock.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        match ytdlp::update(&tools, &lock, &Control::default()) {
+            Ok(updated) => log::info!("Revisión de yt-dlp: {updated:?}"),
+            Err(err) => log::warn!("No se pudo revisar yt-dlp: {err}"),
+        }
     });
 }
 
@@ -321,6 +357,9 @@ async fn install_component(
             &unpack_dir.join(component.exe),
             &bin_dir.join(component.exe),
         )?;
+        if component.exe == YT_DLP_EXE {
+            ytdlp::mark_updated(&bin_dir.join(YT_DLP_EXE)); // recién bajado: es la última
+        }
         log::info!("{} instalado: {version}", component.name);
         Ok(())
     })

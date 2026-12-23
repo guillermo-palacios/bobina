@@ -61,6 +61,16 @@ pub struct Item {
 }
 
 impl Item {
+    /// El vídeo tal y como queda guardado: de un fragmento, solo cuenta el fragmento.
+    fn saved_as(&self) -> VideoInfo {
+        let mut video = self.video.clone();
+        if let Some(clip) = self.clip {
+            video.title.push_str(" (fragmento)");
+            video.duration = Some(f64::from(clip.seconds()));
+        }
+        video
+    }
+
     fn is_finished(&self) -> bool {
         matches!(
             self.state,
@@ -282,7 +292,7 @@ fn work(app: &AppHandle) {
             match result {
                 Ok(path) => {
                     log::info!("Guardado: {}", path.display());
-                    let saved = library::Entry::new(&item.video, item.format, path.clone());
+                    let saved = library::Entry::new(&item.saved_as(), item.format, path.clone());
                     app.state::<Library>().add(saved);
                     emit(&app, library::CHANGED_EVENT, &());
                     let done = ItemState::Done { path };
@@ -526,6 +536,18 @@ mod tests {
         let mut queue = Queue::default();
         queue.add(vec![item], Path::new("x"));
         assert_eq!(queue.items[0].clip, None);
+    }
+
+    #[test]
+    fn a_clip_is_remembered_as_such() {
+        let mut queue = queue_with(&["a"]);
+        assert_eq!(queue.items[0].saved_as(), queue.items[0].video);
+        queue.items[0].clip = Some(Clip { start: 60, end: 70 });
+        let saved = queue.items[0].saved_as();
+        assert_eq!(
+            (saved.title.as_str(), saved.duration),
+            ("a (fragmento)", Some(10.0))
+        );
     }
 
     #[test]

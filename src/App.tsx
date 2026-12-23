@@ -20,10 +20,12 @@ import { isBusy, type QueueView } from "./features/queue/queue";
 import { useFinishNotice } from "./features/queue/useFinishNotice";
 import { useQueue } from "./features/queue/useQueue";
 import { WaitingHint } from "./features/queue/WaitingHint";
-import { AboutSetting } from "./features/settings/AboutSetting";
 import { SettingsView } from "./features/settings/SettingsView";
 import { useDestination } from "./features/settings/useDestination";
 import { useSettings } from "./features/settings/useSettings";
+import { AboutSetting } from "./features/update/AboutSetting";
+import { UpdateHint } from "./features/update/UpdateHint";
+import { useUpdate } from "./features/update/useUpdate";
 import type { MediaFormat } from "./lib/media";
 
 export function App() {
@@ -33,6 +35,8 @@ export function App() {
   const { folder, chooseFolder } = useDestination();
   const { text, compose, setCompose, search, paste, type, reset } = useCompose(settings.quality);
   const [section, setSection] = useState<Section>("download");
+  const busy = isBusy(queue);
+  const { update, check, install } = useUpdate(busy);
   useFinishNotice(queue, settings.notify);
 
   const ready = engine?.state === "ready";
@@ -87,6 +91,7 @@ export function App() {
     <QueueScreen queue={queue} folder={folder?.label ?? "tu carpeta"} onOpenLibrary={openLibrary} />
   );
 
+  const about = <AboutSetting update={update} busy={busy} onCheck={() => void check()} onInstall={() => void install()} />;
   let content: ReactNode;
   if (settingUp) {
     content = <SetupPanel status={settingUp} />;
@@ -96,7 +101,7 @@ export function App() {
     content = <LibraryView />;
   } else if (visibleSection === "settings") {
     content = (
-      <SettingsView settings={settings} onChange={change} folder={folder} onChooseFolder={() => void chooseFolder()} about={<AboutSetting />} />
+      <SettingsView settings={settings} onChange={change} folder={folder} onChooseFolder={() => void chooseFolder()} about={about} />
     );
   } else if (compose.step === "idle") {
     let hint = (
@@ -105,7 +110,9 @@ export function App() {
       </p>
     );
     if (queue.waiting.length > 0) hint = <WaitingHint waiting={queue.waiting} />;
-    else if (copied) {
+    else if (!busy && (update.step === "available" || update.step === "installing")) {
+      hint = <UpdateHint update={update} onInstall={() => void install()} />;
+    } else if (copied) {
       hint = (
         <p className="soft">
           Ya tienes un enlace copiado: pulsa <b>Pegar</b>.

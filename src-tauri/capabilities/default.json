@@ -15,6 +15,7 @@
     "dialog:allow-open",
     "opener:allow-reveal-item-in-dir",
     "clipboard-manager:allow-read-text",
-    "notification:default"
+    "notification:default",
+    "updater:default"
   ]
 }

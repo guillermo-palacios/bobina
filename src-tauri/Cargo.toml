@@ -33,6 +33,7 @@ tauri-plugin-log = "2"
 regex = "1.13.1"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
 
 # El enlazador MSVC informa (en español) de que crea la import library del cdylib; no es un problema.
 [lints.rust]

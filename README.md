@@ -1,129 +1,131 @@
-# Grabo
+<img src="src-tauri/icons/128x128.png" alt="" width="72" />
 
-**Tus videos y canciones, en un clic.** App de escritorio para Windows 11 pensada para alguien sin
-conocimientos técnicos: se pega el enlace de un video de YouTube y se elige **Descargar video
-(MP4)** o **Descargar audio (MP3)**.
+# Bobina
 
-## Cómo funciona
+**Guarda vídeos y música de YouTube en tu ordenador.** Una aplicación de escritorio para Windows
+11 pensada para cualquiera: se pega el enlace, se pulsa **Guardar vídeo** o **Guardar música** y ya
+está. Sin anuncios, sin cuentas y sin nada que configurar.
 
-- **Interfaz** (`src/`): React + TypeScript + Tailwind CSS 4, en modo oscuro, con barra de título
-  propia y la tipografía Plus Jakarta Sans (incluida en la app, sin conexión).
-- **Backend** (`src-tauri/src/`): Rust sobre Tauri 2. La interfaz le llama con comandos y recibe el
-  progreso por eventos.
-- **Motor**: `yt-dlp`, `ffmpeg`/`ffprobe` y `deno` (el runtime de JavaScript que yt-dlp necesita
-  para YouTube). No van dentro del instalador: al arrancar, la app comprueba si están en
-  `%APPDATA%\com.grabo.desktop\bin` y descarga de las releases oficiales de GitHub los que falten.
-  Si alguno desaparece (p. ej., lo borra el antivirus), se reinstala solo.
-- **Auto-actualización reactiva**: si una descarga falla, se ejecuta `yt-dlp -U` en silencio y se
-  reintenta una vez. Solo si vuelve a fallar se muestra un mensaje, siempre en lenguaje sencillo.
+![Bobina descargando un vídeo](docs/descargando.png)
 
-### Backend (`src-tauri/src/`)
+## Qué hace
+
+- **Vídeo en MP4 y música en MP3**, con su carátula, título y artista. Los vídeos se guardan en un
+  formato (H.264) que también leen las teles y los equipos con años.
+- **Cola y listas de reproducción**: se pueden ir añadiendo enlaces mientras otro se descarga, y de una
+  lista se eligen los vídeos que interesan.
+- **Calidad a elegir**: normal, máxima (hasta 4K) u ocupa poco.
+- **Solo un fragmento**: se marca dónde empieza y dónde acaba, y se guarda solo eso.
+- **Biblioteca** con todo lo guardado y un buscador.
+- **Claro u oscuro** según Windows, tres tamaños de texto y manejo completo con el teclado.
+- **Se mantiene al día sola**: avisa cuando hay una versión nueva y se instala con un botón.
+
+![Biblioteca de Bobina en modo oscuro](docs/biblioteca.png)
+
+## Instalarla
+
+1. Descarga `Bobina_…_x64-setup.exe` de la [última versión](https://github.com/guillermo-palacios/bobina/releases/latest).
+2. Ábrelo. No pide permisos de administrador.
+3. Si Windows avisa de que «protegió su PC», pulsa **Más información** y **Ejecutar de todas formas**:
+   sale porque el instalador no lleva un certificado de pago.
+
+La primera vez, Bobina descarga los programas que necesita (unos 290 MB). Si tenías **Grabo**, el
+nombre que tuvo la primera versión, los aprovecha, igual que tus descargas recientes; después puedes
+desinstalar Grabo desde Windows.
+
+## Uso responsable
+
+Bobina es una herramienta para uso personal. Descarga solo contenido propio, con licencia libre o para
+el que tengas permiso: cada persona es responsable de respetar los derechos de autor y las condiciones
+de servicio de YouTube. El proyecto no está afiliado a YouTube ni a Google.
+
+---
+
+## Cómo está hecha
+
+- **Interfaz** (`src/`): React y TypeScript con CSS propio. La pletina es una escena 3D con three.js
+  que se dibuja en otro hilo, para que la ventana responda desde el primer momento, y solo cuando algo
+  se mueve. Sin aceleración gráfica, la app funciona igual sin ella.
+- **Motor** (`src-tauri/src/`): Rust sobre Tauri 2. La interfaz le llama con comandos y recibe los
+  cambios por eventos.
+- **Programas externos**: `yt-dlp`, `ffmpeg` y `deno` (que yt-dlp necesita para YouTube). No van en el
+  instalador: se descargan de sus páginas oficiales de GitHub, y si alguno desaparece se repone solo.
+  `yt-dlp` se actualiza cada pocos días y también cuando una descarga falla por estar anticuado.
+
+### Motor
 
 | Módulo | Qué hace |
 |---|---|
-| `engine.rs` | Comprobación e instalación del motor, con progreso |
-| `ytdlp.rs` | Argumentos de yt-dlp, lectura del progreso (regex), datos del video, actualización y reintento |
-| `download.rs` | Comandos `download_media` / `cancel_download` y eventos `download-progress` / `download-details` |
-| `job.rs` | Job Object de Windows: cancelar o cerrar la app termina yt-dlp y todos sus subprocesos |
-| `media.rs` | `open_media`: reproduce un archivo descargado (solo archivos multimedia) |
-| `folders.rs` | Carpeta de destino con nombre amigable ("Descargas", "Escritorio"...) |
-| `net.rs`, `archive.rs`, `process.rs`, `error.rs` | Descargas HTTP, zips, subprocesos sin consola y mensajes de error |
+| `queue.rs` | La cola: añadir, cancelar, reintentar y quitar; una descarga cada vez |
+| `ytdlp/args.rs` | Opciones de yt-dlp: calidades, carátula y fragmentos |
+| `ytdlp/probe.rs` | Datos de un enlace antes de descargarlo |
+| `ytdlp/run.rs`, `output.rs` | Ejecución de yt-dlp y lectura de su progreso |
+| `ytdlp/errors.rs` | Qué ha fallado, si merece la pena reintentar y cómo contarlo |
+| `ytdlp/place.rs` | Lleva lo terminado a su carpeta sin pisar nada: «Título (2)» |
+| `library.rs` | La biblioteca, en un archivo JSON |
+| `engine.rs` | Instala y mantiene al día los programas externos |
+| `migrate.rs` | Primer arranque: trae lo que había en Grabo |
+| `job.rs` | Al cancelar o cerrar, termina yt-dlp y todos sus subprocesos |
 
-### Interfaz (`src/`)
-
-Organizada por funcionalidades; cada una tiene sus llamadas al backend (`api.ts`), sus hooks y sus
-componentes:
+### Interfaz
 
 ```
 src/
-├── App.tsx                 elige pantalla según el estado del motor
-├── brand.ts                nombre de la app y prefijos de almacenamiento
-├── styles/app.css          tokens de diseño (colores, tipografía, animaciones)
-├── assets/logo.svg         la marca (también genera los iconos de la app)
+├── App.tsx                 reúne las pantallas
+├── brand.ts                nombre de la app
+├── styles/app.css          colores, letra y medidas, en claro y oscuro
 ├── components/
-│   ├── ui/                 botones, barra de progreso, miniaturas, iconos
-│   ├── layout/             marco de la ventana: barra de título y fondo de ambiente
-│   └── brand/              logo
+│   ├── deck/               la pletina: escena, colocación y cálculo de la cinta
+│   ├── layout/             lateral y botones de la ventana
+│   └── ui/                 botones, iconos y miniaturas
 ├── features/
-│   ├── engine/             primera configuración del motor
-│   ├── download/           formulario, progreso, éxito y error de una descarga
-│   └── recent/             historial de descargas recientes
-└── lib/                    utilidades puras (enlaces, formatos, almacenamiento) con sus tests
+│   ├── compose/            del enlace a la descarga: vídeo, lista, calidad y fragmento
+│   ├── queue/              lo que se ve en la pletina mientras descarga
+│   ├── library/            biblioteca y buscador
+│   ├── settings/           ajustes
+│   ├── update/             versiones nuevas de Bobina
+│   └── engine/             primera configuración
+└── lib/                    utilidades
 ```
 
 ## Desarrollo
 
-Requisitos: Node.js LTS, Rust (toolchain MSVC) y la carga "Desarrollo de escritorio con C++" de
-Visual Studio.
+Hacen falta Node.js, Rust (MSVC) y la carga «Desarrollo para el escritorio con C++» de Visual Studio.
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-## Calidad
+Comprobaciones:
 
 ```bash
-npm run check
-```
-
-Ejecuta el comprobador de tipos de TypeScript, ESLint (incluidas las reglas de los hooks de React) y
-los tests de Vitest. El backend:
-
-```bash
+npm run check                          # tipos, ESLint y Vitest
 cd src-tauri
 cargo test --lib
 cargo clippy --all-targets
+cargo test --lib -- --ignored          # descargas reales; necesita Bobina ya configurada
 ```
 
-Los tests que descargan de internet (descarga real, yt-dlp desactualizado que se actualiza solo y
-cancelación) están marcados como `#[ignore]` y usan los binarios ya instalados por la app:
+## Publicar una versión
 
-```bash
-cargo test --lib -- --ignored --test-threads=1
-```
+1. Sube la versión en `package.json` y `src-tauri/Cargo.toml`.
+2. Crea la etiqueta: `git tag v2.0.1 && git push origin v2.0.1`.
+3. GitHub genera el instalador firmado y deja la Release **en borrador**. Al publicarla, las apps
+   instaladas avisan de que hay una versión nueva.
 
-## Iconos
+La firma usa la clave privada guardada como secreto `TAURI_SIGNING_PRIVATE_KEY` del repositorio. Quien
+la mantenga debe conservar una copia: sin ella, las apps instaladas no aceptan más actualizaciones.
 
-Salen de `src/assets/logo.svg`:
-
-```bash
-npx tauri icon src/assets/logo.svg
-```
-
-## Generar el instalador
-
-```bash
-npm run tauri build
-```
-
-Genera en `src-tauri/target/release/bundle/`:
-
-- `nsis/Grabo_<versión>_x64-setup.exe` — **el recomendado**: se instala solo para el usuario, sin
-  pedir permisos de administrador.
-- `msi/Grabo_<versión>_x64_es-ES.msi` — instalación para todo el equipo (pide administrador).
-
-El instalador no está firmado: la primera vez, Windows SmartScreen puede mostrar "Windows protegió
-su PC". Se continúa con **Más información → Ejecutar de todas formas**.
-
-## Dónde guarda las cosas en el PC
+## Dónde guarda las cosas
 
 | Qué | Dónde |
 |---|---|
-| Motor (yt-dlp, ffmpeg, deno) | `%APPDATA%\com.grabo.desktop\bin` |
-| Registro de errores | `%LOCALAPPDATA%\com.grabo.desktop\logs\Grabo.log` |
-| Descargas a medias | `%LOCALAPPDATA%\com.grabo.desktop\partial` (se limpia sola) |
-| Última carpeta elegida y descargas recientes | `localStorage` de la interfaz |
-
-Si algo falla en otro PC, el archivo de registro cuenta qué ha pasado.
-
-## Uso responsable
-
-Grabo es una herramienta para uso personal. Descarga solo contenido propio, con licencia libre o para
-el que tengas permiso: cada persona es responsable de respetar los derechos de autor y las condiciones
-de servicio de YouTube. El proyecto no está afiliado a YouTube ni a Google.
+| Programas externos y biblioteca | `%APPDATA%\com.bobina.desktop` |
+| Registro de errores | `%LOCALAPPDATA%\com.bobina.desktop\logs\Bobina.log` |
+| Descargas a medias | `%LOCALAPPDATA%\com.bobina.desktop\partial` (se limpia sola) |
 
 ## Licencia
 
-El código de Grabo se publica con licencia [MIT](LICENSE). Los programas que descarga al arrancar
-(`yt-dlp`, `ffmpeg` y `deno`) son proyectos independientes, cada uno con su propia licencia.
+El código se publica con licencia [MIT](LICENSE). `yt-dlp`, `ffmpeg` y `deno` son proyectos
+independientes, cada uno con su propia licencia, y la letra Hanken Grotesk usa la SIL Open Font License.

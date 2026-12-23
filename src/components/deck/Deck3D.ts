@@ -111,6 +111,7 @@ export class Deck3D {
 
   #environment: DeckEnvironment = { visible: true, focused: true, reducedMotion: false, pixelRatio: 1 };
   #onFirstFrame: (() => void) | undefined;
+  #materialsAre: "pending" | "preparing" | "ready" = "pending";
   #progress = 0;
   #targetProgress = 0;
   #speed = 0;
@@ -447,14 +448,37 @@ export class Deck3D {
     geometry.computeVertexNormals();
   }
 
-  /** Dibuja aparte todo lo que no se mueve, con las sombras que recibe; queda como fondo. */
-  #photograph() {
+  /**
+   * Encarga todos los materiales a la vez. Si se dejaran para el primer cuadro, la gráfica los
+   * prepararía de uno en uno, y es lo que más tarda al abrir la app.
+   */
+  async #prepareMaterials() {
+    this.#materialsAre = "preparing";
     const renderer = this.#renderer;
-    const { width, height } = renderer.domElement;
+    const prepare = (parts: THREE.Object3D[]) => parts.map((part) => renderer.compileAsync(part, this.#camera, this.#scene));
+    // Un material no se prepara igual para la foto que para la pantalla.
+    renderer.setRenderTarget(this.#photoTarget());
+    const still = prepare([...this.#base, this.#fixed]);
+    renderer.setRenderTarget(null);
+    const moving = prepare([this.#supply.spinning, this.#takeUp.spinning, this.#rollers, this.#ribbon]);
+    await Promise.all([...still, ...moving]);
+    this.#materialsAre = "ready";
+    this.#requestFrame();
+  }
+
+  #photoTarget(): THREE.WebGLRenderTarget {
+    const { width, height } = this.#renderer.domElement;
     if (this.#photo?.width !== width || this.#photo.height !== height) {
       this.#photo?.dispose();
       this.#photo = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 });
     }
+    return this.#photo;
+  }
+
+  /** Dibuja aparte todo lo que no se mueve, con las sombras que recibe; queda como fondo. */
+  #photograph() {
+    const renderer = this.#renderer;
+    const photo = this.#photoTarget();
     const showFixed = (fixed: boolean) => {
       for (const reel of [this.#supply, this.#takeUp]) {
         reel.spinning.visible = !fixed;
@@ -474,26 +498,27 @@ export class Deck3D {
     showFixed(true);
 
     this.#scene.background = null;
-    renderer.setRenderTarget(this.#photo);
+    renderer.setRenderTarget(photo);
     renderer.clear();
     renderer.render(this.#scene, this.#camera);
     renderer.setRenderTarget(null);
 
     for (const [mesh, material] of moving) mesh.material = material;
     showFixed(false);
-    this.#scene.background = this.#photo.texture;
+    this.#scene.background = photo.texture;
     this.#photoProgress = this.#progress;
     this.#photoIsOld = false;
   }
 
   #requestFrame() {
-    if (!this.#frame && this.#environment.visible && this.#width) {
+    if (!this.#frame && this.#materialsAre !== "preparing" && this.#environment.visible && this.#width) {
       this.#frame = requestAnimationFrame((time) => this.#draw(time));
     }
   }
 
   #draw(time: number) {
     this.#frame = 0;
+    if (this.#materialsAre === "pending") return void this.#prepareMaterials();
     const { focused, reducedMotion } = this.#environment;
     // Sin el foco basta con la mitad de cuadros: quien mira está haciendo otra cosa.
     if (!focused && this.#speed && this.#lastTime !== undefined && time - this.#lastTime < 30) {

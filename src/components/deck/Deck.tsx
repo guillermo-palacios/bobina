@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { warn } from "@tauri-apps/plugin-log";
+import { info, warn } from "@tauri-apps/plugin-log";
 import { cx } from "../../lib/cx";
 import type { DeckMessage, DeckReply } from "./deck.worker";
 import type { DeckTheme } from "./Deck3D";
@@ -78,14 +78,21 @@ function useDeckWorker(host: RefObject<HTMLDivElement | null>) {
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
+    const started = performance.now();
     const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true");
     host.current?.prepend(canvas);
     const drawing = new Worker(new URL("./deck.worker.ts", import.meta.url), { type: "module" });
     drawing.onmessage = ({ data }: MessageEvent<DeckReply>) => {
-      if (data.type === "ready") setReady(true);
-      else if (data.type === "lost") setGeneration((previous) => previous + 1);
-      else void warn(`Pletina sin 3D: ${data.reason}`);
+      if (data.type === "ready") {
+        setReady(true);
+        void info(`Pletina dibujada en ${Math.round(performance.now() - started)} ms`);
+      } else if (data.type === "lost") {
+        setGeneration((previous) => previous + 1);
+        void warn("Windows ha reiniciado la gráfica: se vuelve a dibujar la pletina");
+      } else {
+        void warn(`Pletina sin 3D: ${data.reason}`);
+      }
     };
     drawing.onerror = (event) => void warn(`Pletina sin 3D: ${event.message}`);
     const offscreen = canvas.transferControlToOffscreen();

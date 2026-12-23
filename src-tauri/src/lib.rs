@@ -90,6 +90,9 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<queue::Downloads>().is_busy() {
                     api.prevent_close();
+                    // Al cerrar desde la barra de tareas puede estar minimizada: que se vea la pregunta.
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
                     let _ = window.emit(CLOSE_REQUESTED_EVENT, ());
                 }
             }

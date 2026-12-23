@@ -116,3 +116,14 @@ su PC". Se continúa con **Más información → Ejecutar de todas formas**.
 | Última carpeta elegida y descargas recientes | `localStorage` de la interfaz |
 
 Si algo falla en otro PC, el archivo de registro cuenta qué ha pasado.
+
+## Uso responsable
+
+Grabo es una herramienta para uso personal. Descarga solo contenido propio, con licencia libre o para
+el que tengas permiso: cada persona es responsable de respetar los derechos de autor y las condiciones
+de servicio de YouTube. El proyecto no está afiliado a YouTube ni a Google.
+
+## Licencia
+
+El código de Grabo se publica con licencia [MIT](LICENSE). Los programas que descarga al arrancar
+(`yt-dlp`, `ffmpeg` y `deno`) son proyectos independientes, cada uno con su propia licencia.

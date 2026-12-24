@@ -144,7 +144,7 @@ export function App() {
       <TitleBar />
       <Sidebar section={visibleSection} disabled={!ready} onChange={setSection} />
       <main className="sheet">
-        <Deck {...deckMotion(settingUp, queue)} light={isWorkingHard} theme={theme} hidden={!showsDeck}>
+        <Deck {...deckMotion(settingUp, queue, compose.step !== "idle")} light={isWorkingHard} theme={theme} hidden={!showsDeck}>
           {screen}
         </Deck>
         {content}
@@ -155,13 +155,14 @@ export function App() {
   );
 }
 
-/** Cuánta cinta ha pasado y si está girando. */
-function deckMotion(settingUp: SettingUp | null, queue: QueueView): { progress: number; running: boolean } {
+/** Cuánta cinta ha pasado y si está girando. Con otro enlace a la vista (`composing`), vuelve al principio. */
+function deckMotion(settingUp: SettingUp | null, queue: QueueView, composing: boolean): { progress: number; running: boolean } {
   if (settingUp) {
     return settingUp.state === "installing" ? { progress: (setupPercent(settingUp) ?? 0) / 100, running: true } : { progress: 0, running: false };
   }
   const stage = queue.active?.state.progress;
   if (stage?.stage === "downloading") return { progress: stage.percent / 100, running: true };
   if (stage) return { progress: stage.stage === "starting" || stage.stage === "updating" ? 0 : 1, running: true };
-  return { progress: queue.done.length > 0 && !isBusy(queue) ? 1 : 0, running: isBusy(queue) };
+  const busy = isBusy(queue);
+  return { progress: queue.done.length > 0 && !busy && !composing ? 1 : 0, running: busy };
 }

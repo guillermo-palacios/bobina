@@ -8,9 +8,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::ytdlp::{MediaFormat, VideoInfo};
+use crate::link;
+use crate::ytdlp::{Clip, MediaFormat, Quality, VideoInfo, CLIP_SUFFIX};
 
 pub const CHANGED_EVENT: &str = "library-changed";
+
+/// Lo que distingue a un archivo de otro: dos descargas con lo mismo darían dos copias iguales.
+#[derive(Clone, Copy, Debug)]
+pub struct Wanted<'a> {
+    pub url: &'a str,
+    pub format: MediaFormat,
+    pub quality: Quality,
+    pub clip: Option<Clip>,
+}
 
 /// Un archivo guardado. Se identifica por su ruta: no puede haber dos en el mismo sitio.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,19 +37,53 @@ pub struct Entry {
     duration: Option<f64>,
     /// Milisegundos desde 1970.
     saved_at: u64,
+    /// Página del vídeo, calidad y fragmento. Hasta la versión 2.1 no se anotaban.
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    quality: Option<Quality>,
+    #[serde(default)]
+    clip: Option<Clip>,
 }
 
 impl Entry {
-    pub fn new(video: &VideoInfo, format: MediaFormat, path: PathBuf) -> Self {
+    pub fn new(video: &VideoInfo, wanted: Wanted, path: PathBuf) -> Self {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         Entry {
             path,
             title: video.title.clone(),
-            format,
+            format: wanted.format,
             uploader: video.uploader.clone(),
             thumbnail: video.thumbnail.clone(),
             duration: video.duration,
             saved_at: now.map_or(0, |elapsed| elapsed.as_millis() as u64),
+            url: Some(wanted.url.to_owned()),
+            quality: Some(wanted.quality),
+            clip: wanted.clip,
+        }
+    }
+
+    fn is(&self, wanted: &Wanted) -> bool {
+        // De lo antiguo no consta la calidad: se supone la normal, que es la que viene puesta.
+        let quality = self.quality.unwrap_or_default();
+        self.format == wanted.format
+            && quality.for_format(self.format) == wanted.quality.for_format(wanted.format)
+            && self.clip == wanted.clip
+            && self.is_from(wanted.url)
+    }
+
+    fn is_from(&self, url: &str) -> bool {
+        match &self.url {
+            Some(own) => {
+                own == url
+                    || link::youtube_id(own).is_some_and(|id| link::youtube_id(url) == Some(id))
+            }
+            // De un fragmento antiguo no se sabe qué trozo es.
+            None if self.title.ends_with(CLIP_SUFFIX) => false,
+            None => {
+                let id = self.thumbnail.as_deref().and_then(link::thumbnail_id);
+                id.is_some() && id == link::youtube_id(url)
+            }
         }
     }
 }
@@ -78,6 +122,16 @@ impl Library {
             entries.retain(|existing| existing.path != entry.path);
             entries.insert(0, entry);
         });
+    }
+
+    /// Dónde está lo que se pide, si ya se había guardado y el archivo sigue en su sitio.
+    pub fn find(&self, wanted: &Wanted) -> Option<PathBuf> {
+        let same: Vec<PathBuf> = {
+            let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            let same = entries.iter().filter(|entry| entry.is(wanted));
+            same.map(|entry| entry.path.clone()).collect()
+        };
+        same.into_iter().find(|path| path.is_file())
     }
 
     fn remove(&self, path: &Path) {
@@ -167,8 +221,19 @@ mod tests {
             thumbnail: None,
             duration: Some(3.0),
             saved_at,
+            url: None,
+            quality: None,
+            clip: None,
         }
     }
+
+    const URL: &str = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+    const WANTED: Wanted = Wanted {
+        url: URL,
+        format: MediaFormat::Video,
+        quality: Quality::Normal,
+        clip: None,
+    };
 
     struct Folder(PathBuf);
 
@@ -205,6 +270,90 @@ mod tests {
             .map(|item| (item.entry.saved_at, item.missing))
             .collect();
         assert_eq!(seen, [(3, false), (2, true)]);
+    }
+
+    #[test]
+    fn finds_only_the_very_same_thing_and_only_if_it_is_still_there() {
+        let dir = Folder::new("repetidos");
+        let library = Library::open(dir.0.join("biblioteca.json"));
+        let video: VideoInfo =
+            serde_json::from_value(serde_json::json!({ "url": URL, "title": "Zoo" })).unwrap();
+        let save = |name: &str, wanted: Wanted| {
+            let path = dir.0.join(name);
+            std::fs::write(&path, "a").unwrap();
+            library.add(Entry::new(&video, wanted, path.clone()));
+            path
+        };
+        let clip = |start, end| Wanted {
+            clip: Some(Clip { start, end }),
+            ..WANTED
+        };
+        let audio = Wanted {
+            format: MediaFormat::Audio,
+            ..WANTED
+        };
+        let small = Wanted {
+            quality: Quality::Small,
+            ..WANTED
+        };
+
+        assert_eq!(library.find(&WANTED), None);
+        let whole = save("entero.mp4", WANTED);
+        assert_eq!(library.find(&WANTED), Some(whole.clone()));
+        let other_link = Wanted {
+            url: "https://youtu.be/jNQXAC9IVRw?si=x",
+            ..WANTED
+        };
+        assert_eq!(library.find(&other_link), Some(whole.clone()));
+        let other_video = Wanted {
+            url: "https://youtu.be/aqz-KE-bpKQ",
+            ..WANTED
+        };
+        for different in [audio, small, clip(5, 10), other_video] {
+            assert_eq!(library.find(&different), None);
+        }
+
+        let piece = save("trozo.mp4", clip(5, 10));
+        assert_eq!(library.find(&clip(5, 10)), Some(piece));
+        assert_eq!(library.find(&clip(5, 11)), None);
+
+        let song = save(
+            "audio.mp3",
+            Wanted {
+                quality: Quality::Max,
+                ..audio
+            },
+        );
+        assert_eq!(library.find(&audio), Some(song));
+
+        // Borrado el archivo, se puede volver a descargar; si hay otra copia, vale esa.
+        std::fs::remove_file(&whole).unwrap();
+        assert_eq!(library.find(&WANTED), None);
+        let copy = save("copia.mp4", WANTED);
+        assert_eq!(library.find(&WANTED), Some(copy));
+    }
+
+    #[test]
+    fn recognises_what_older_versions_saved() {
+        let dir = Folder::new("antiguos");
+        let path = dir.0.join("a.mp4");
+        std::fs::write(&path, "a").unwrap();
+        let find = |title: &str, wanted: &Wanted| {
+            let saved = serde_json::json!([{
+                "path": path, "title": title, "format": "video", "savedAt": 1,
+                "thumbnail": "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
+            }]);
+            let file = dir.0.join("biblioteca.json");
+            std::fs::write(&file, saved.to_string()).unwrap();
+            Library::open(file).find(wanted)
+        };
+        assert_eq!(find("Zoo", &WANTED), Some(path.clone()));
+        let max = Wanted {
+            quality: Quality::Max,
+            ..WANTED
+        };
+        assert_eq!(find("Zoo", &max), None);
+        assert_eq!(find("Zoo (fragmento)", &WANTED), None);
     }
 
     #[test]

@@ -66,6 +66,14 @@ pub fn thumbnail_url(id: &str) -> String {
     format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")
 }
 
+/// Identificador del vídeo del que es una miniatura de YouTube.
+pub fn thumbnail_id(url: &str) -> Option<&str> {
+    let (host, path) = split(url)?;
+    let mut parts = path.strip_prefix('/')?.split('/');
+    let is_thumbnail = host.ends_with(".ytimg.com") && parts.next()?.starts_with("vi");
+    parts.next().filter(|id| is_thumbnail && id.len() == 11)
+}
+
 /// Dominio (en minúsculas) y ruta con su consulta.
 fn split(url: &str) -> Option<(String, &str)> {
     let (scheme, rest) = url.split_once("://")?;
@@ -110,6 +118,24 @@ mod tests {
         ] {
             assert_eq!(normalize(input), None, "{input:?}");
         }
+    }
+
+    #[test]
+    fn a_thumbnail_tells_which_video_it_is() {
+        assert_eq!(
+            thumbnail_id(&thumbnail_url("jNQXAC9IVRw")),
+            Some("jNQXAC9IVRw")
+        );
+        let webp = "https://i9.ytimg.com/vi_webp/jNQXAC9IVRw/maxresdefault.webp?v=1";
+        assert_eq!(thumbnail_id(webp), Some("jNQXAC9IVRw"));
+        assert_eq!(
+            thumbnail_id("https://i.vimeocdn.com/video/12345678901/a"),
+            None
+        );
+        assert_eq!(
+            thumbnail_id("https://i.ytimg.com/an/jNQXAC9IVRw/a.jpg"),
+            None
+        );
     }
 
     #[test]

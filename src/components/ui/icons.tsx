@@ -88,7 +88,7 @@ export const PlayIcon = (props: IconProps) => (
 
 /** Símbolo de la marca: la bobina y la cinta que sale de ella dibujan una b. */
 export const Logo = ({ className }: IconProps) => (
-  <svg className={className} viewBox="0 0 52 60" role="img" aria-label="Bobina">
+  <svg className={className} viewBox="-1 0 52 60" role="img" aria-label="Bobina">
     <path
       fillRule="evenodd"
       d="M4 2a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v20.3A21 21 0 1 1 4 38zM39 38a14 14 0 1 0-28 0a14 14 0 1 0 28 0zM30.6 38a5.6 5.6 0 1 0-11.2 0a5.6 5.6 0 1 0 11.2 0z"

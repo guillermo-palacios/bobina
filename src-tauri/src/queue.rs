@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::Probes;
 use crate::engine::{self, Engine};
-use crate::library::{self, Library};
+use crate::library::{self, Library, Wanted};
 use crate::ytdlp::{
     self, Clip, Control, Failure, Lookup, MediaFormat, Problem, Quality, Request, Stage, UserError,
     VideoInfo,
@@ -44,9 +44,17 @@ pub struct NewItem {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ItemState {
     Waiting,
-    Active { progress: Stage },
-    Done { path: PathBuf },
-    Failed { error: UserError },
+    Active {
+        progress: Stage,
+    },
+    Done {
+        path: PathBuf,
+        /// Ya estaba en el ordenador: no se ha vuelto a descargar.
+        repeated: bool,
+    },
+    Failed {
+        error: UserError,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -75,10 +83,19 @@ impl Item {
             video.duration = self.lookup.as_ref().and_then(|lookup| lookup.duration());
         }
         if let Some(clip) = self.clip {
-            video.title.push_str(" (fragmento)");
+            video.title.push_str(ytdlp::CLIP_SUFFIX);
             video.duration = Some(f64::from(clip.seconds()));
         }
         video
+    }
+
+    fn wanted(&self) -> Wanted<'_> {
+        Wanted {
+            url: &self.video.url,
+            format: self.format,
+            quality: self.quality,
+            clip: self.clip,
+        }
     }
 
     fn is_finished(&self) -> bool {
@@ -344,16 +361,25 @@ fn work(app: &AppHandle) {
                 emit(&app, QUEUE_EVENT, &shared.queue.snapshot());
                 (item, shared.control.clone())
             };
+            let library = app.state::<Library>();
+            if let Some(path) = library.find(&item.wanted()) {
+                log::info!("Ya estaba guardado: {}", path.display());
+                let repeated = true;
+                let done = ItemState::Done { path, repeated };
+                downloads.change(&app, |queue| queue.set_state(item.id, done));
+                continue;
+            }
             prepare_next(&app);
             let result = process(&app, &item, &control);
             show_in_taskbar(&app, None);
             match result {
                 Ok(path) => {
                     log::info!("Guardado: {}", path.display());
-                    let saved = library::Entry::new(&item.saved_as(), item.format, path.clone());
-                    app.state::<Library>().add(saved);
+                    let saved = item.saved_as();
+                    library.add(library::Entry::new(&saved, item.wanted(), path.clone()));
                     emit(&app, library::CHANGED_EVENT, &());
-                    let done = ItemState::Done { path };
+                    let repeated = false;
+                    let done = ItemState::Done { path, repeated };
                     downloads.change(&app, |queue| queue.set_state(item.id, done));
                 }
                 Err(Failure::Cancelled) => {
@@ -526,6 +552,7 @@ mod tests {
     fn done() -> ItemState {
         ItemState::Done {
             path: PathBuf::from("a.mp3"),
+            repeated: false,
         }
     }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MediaFormat } from "../../lib/media";
 import type { ItemState, QueueItem, QueueSnapshot } from "./api";
-import { batchTitle, isBusy, newest, stagePercent, stageSummary, stageText, viewQueue, withProgress } from "./queue";
+import { batchTitle, isBusy, newest, repeatedText, stagePercent, stageSummary, stageText, viewQueue, withProgress } from "./queue";
 
 const item = (id: number, state: ItemState, format: MediaFormat = "video"): QueueItem => ({
   id,
@@ -11,7 +11,8 @@ const item = (id: number, state: ItemState, format: MediaFormat = "video"): Queu
   state,
 });
 const active: ItemState = { status: "active", progress: { stage: "starting" } };
-const done: ItemState = { status: "done", path: "a.mp4" };
+const done: ItemState = { status: "done", path: "a.mp4", repeated: false };
+const repeated: ItemState = { ...done, repeated: true };
 const failed: ItemState = { status: "failed", error: { title: "Vídeo privado", message: "", retryable: false } };
 const snapshot = (revision: number, ...items: QueueItem[]): QueueSnapshot => ({ revision, items });
 
@@ -54,5 +55,13 @@ describe("los textos", () => {
     expect(batchTitle(view(item(1, done, "audio"), item(2, done, "audio")))).toBe("2 audios guardados");
     expect(batchTitle(view(item(1, done, "audio"), item(2, done)))).toBe("2 archivos guardados");
     expect(batchTitle(view(item(1, done), item(2, failed), item(3, done)))).toBe("2 de 3 guardados");
+  });
+
+  it("dicen lo que ya se tenía", () => {
+    const text = (...states: ItemState[]) => repeatedText(viewQueue(snapshot(1, ...states.map((state, id) => item(id, state)))).done);
+    expect(text(done, done)).toBeNull();
+    expect(text(done, repeated)).toBe("Uno ya lo tenías");
+    expect(text(repeated, done, repeated)).toBe("2 ya los tenías");
+    expect(text(repeated, repeated)).toBe("Ya los tenías: no se han vuelto a descargar");
   });
 });

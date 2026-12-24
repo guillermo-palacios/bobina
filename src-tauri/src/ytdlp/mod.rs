@@ -46,6 +46,19 @@ pub enum Quality {
     Small,
 }
 
+impl Quality {
+    /// En audio, «máxima» y «normal» dan el mismo archivo.
+    pub fn for_format(self, format: MediaFormat) -> Self {
+        match (format, self) {
+            (MediaFormat::Audio, Quality::Max) => Quality::Normal,
+            _ => self,
+        }
+    }
+}
+
+/// Lo que se añade al título de lo que no es un vídeo entero.
+pub const CLIP_SUFFIX: &str = " (fragmento)";
+
 /// Fragmento que se quiere guardar, en segundos desde el principio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clip {
@@ -231,7 +244,7 @@ fn attempt(
         file = cut(tools, &file, clip, request.format, control, report)?;
     }
     let suffix = if request.clip.is_some() {
-        " (fragmento)"
+        CLIP_SUFFIX
     } else {
         ""
     };

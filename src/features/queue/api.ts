@@ -14,7 +14,8 @@ export type Stage =
 export type ItemState =
   | { status: "waiting" }
   | { status: "active"; progress: Stage }
-  | { status: "done"; path: string }
+  /** `repeated`: ya estaba en el ordenador y no se ha vuelto a descargar. */
+  | { status: "done"; path: string; repeated: boolean }
   | { status: "failed"; error: UserError };
 
 export type QueueItem = {

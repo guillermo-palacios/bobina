@@ -18,6 +18,8 @@ está. Sin anuncios, sin cuentas y sin nada que configurar.
 - **Calidad a elegir**: normal, máxima (hasta 4K) u ocupa poco.
 - **Solo un fragmento**: se marca dónde empieza y dónde acaba, y se guarda solo eso.
 - **Biblioteca** con todo lo guardado y un buscador.
+- **Sin copias repetidas**: si ya tienes ese vídeo con la misma calidad y el mismo fragmento, te lo enseña
+  en vez de descargarlo otra vez.
 - **Claro u oscuro** según Windows, tres tamaños de texto y manejo completo con el teclado.
 - **Se mantiene al día sola**: avisa cuando hay una versión nueva y se instala con un botón.
 

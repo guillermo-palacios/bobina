@@ -3,7 +3,7 @@ import type { MediaFormat, UserError } from "../../lib/media";
 import type { QueueItem, QueueProgress, QueueSnapshot, Stage } from "./api";
 
 export type ActiveItem = QueueItem & { state: { status: "active"; progress: Stage } };
-export type DoneItem = QueueItem & { state: { status: "done"; path: string } };
+export type DoneItem = QueueItem & { state: { status: "done"; path: string; repeated: boolean } };
 export type FailedItem = QueueItem & { state: { status: "failed"; error: UserError } };
 
 /** La cola, repartida por estados. */
@@ -78,6 +78,16 @@ export function stageText(stage: Stage, format: MediaFormat): string {
 /** Lo mismo en una línea, para cuando la pantalla enseña otra cosa. */
 export const stageSummary = (stage: Stage, format: MediaFormat) =>
   stage.stage === "downloading" && stage.percent < 100 ? `Descargando ${stagePercent(stage)} %` : stageText(stage, format);
+
+export const doneText = (item: DoneItem) => (item.state.repeated ? "Ya lo tenías" : "Guardado");
+
+/** Qué parte de una tanda no ha hecho falta descargar. */
+export function repeatedText(done: DoneItem[]): string | null {
+  const repeated = done.filter((item) => item.state.repeated).length;
+  if (repeated === 0) return null;
+  if (repeated === done.length) return "Ya los tenías: no se han vuelto a descargar";
+  return repeated === 1 ? "Uno ya lo tenías" : `${repeated} ya los tenías`;
+}
 
 /** "5 de 6 guardados", "3 audios guardados"... */
 export function batchTitle({ done, failed }: Pick<QueueView, "done" | "failed">): string {

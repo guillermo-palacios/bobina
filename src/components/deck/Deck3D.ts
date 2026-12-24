@@ -31,8 +31,6 @@ const TAPE_SPEED = 19;
 const ARM = (Math.PI * 2) / 3;
 /** Un cuadro más lento que esto (en segundos) se nota. */
 const SLOW_FRAME = 0.034;
-/** Con prisa por otro lado, las sombras de lo que gira se rehacen una de cada tantas veces. */
-const LIGHT_SHADOWS = 4;
 
 const THEMES = {
   light: { plate: 0xc4c4c1, roughness: 0.6, metalness: 0.5, block: 0x303337, blockMetalness: 0.5, engraving: "#d9dad9", exposure: 1.06 },
@@ -90,6 +88,19 @@ function createMaterials() {
   };
 }
 
+/** Une de dos en dos los puntos de cada tramo de cinta suelta. `lengths`: cuántos hay en cada uno. */
+function shapeRibbon(geometry: THREE.BufferGeometry, lengths: number[]) {
+  const index: number[] = [];
+  let k = 0;
+  for (const length of lengths) {
+    for (let i = 0; i < length; i++, k += 2) {
+      if (i) index.push(k - 2, k, k - 1, k - 1, k, k + 1);
+    }
+  }
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(k * 3), 3));
+  geometry.setIndex(index);
+}
+
 export class Deck3D {
   readonly #renderer: THREE.WebGLRenderer;
   readonly #scene = new THREE.Scene();
@@ -129,8 +140,6 @@ export class Deck3D {
   #frame = 0;
   #lastTime: number | undefined;
   #light = false;
-  /** Cuadros desde que se calcularon las sombras. */
-  #shadowAge = 0;
 
   #photo: THREE.WebGLRenderTarget | null = null;
   #photoProgress = 0;
@@ -149,7 +158,6 @@ export class Deck3D {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.shadowMap.autoUpdate = false; // se piden en cada cuadro que las necesita
     this.#renderer = renderer;
     this.#scene.environment = studioReflections(renderer).texture;
     this.#materials = createMaterials();
@@ -448,18 +456,15 @@ export class Deck3D {
 
     const { reelX: x, reelY: y, reelScale: scale, guideX } = this.#layout;
     const path = tapePath({ x: -x, y, r: supply * scale }, { x, y, r: takeUp * scale }, guideX);
-    const position: number[] = [];
-    const index: number[] = [];
-    for (const side of [path.left, path.right]) {
-      side.forEach(([px, py], i) => {
-        const k = position.length / 3;
-        position.push(px, py, 0.62, px, py, 1.78);
-        if (i) index.push(k - 2, k, k - 1, k - 1, k, k + 1);
-      });
-    }
-    const geometry = this.#ribbon.geometry;
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
-    geometry.setIndex(index);
+    const { geometry } = this.#ribbon;
+    // Los puntos son siempre los mismos y solo cambian de sitio: la pieza se crea una vez.
+    if (!geometry.index) shapeRibbon(geometry, [path.left.length, path.right.length]);
+    const { position } = geometry.attributes;
+    [...path.left, ...path.right].forEach(([px, py], i) => {
+      position.setXYZ(i * 2, px, py, 0.62);
+      position.setXYZ(i * 2 + 1, px, py, 1.78);
+    });
+    position.needsUpdate = true;
     geometry.computeVertexNormals();
   }
 
@@ -515,8 +520,6 @@ export class Deck3D {
     this.#scene.background = null;
     renderer.setRenderTarget(photo);
     renderer.clear();
-    renderer.shadowMap.needsUpdate = true;
-    this.#shadowAge = LIGHT_SHADOWS; // esas sombras son las de la foto
     renderer.render(this.#scene, this.#camera);
     renderer.setRenderTarget(null);
 
@@ -559,10 +562,6 @@ export class Deck3D {
     const moving = this.#speed > 0 || this.#targetSpeed > 0 || this.#progress !== this.#targetProgress;
     this.#adjustResolution(moving);
     if (this.#photoIsOld || Math.abs(this.#progress - this.#photoProgress) > 0.02) this.#photograph();
-    if (!this.#light || !moving || ++this.#shadowAge >= LIGHT_SHADOWS) {
-      this.#renderer.shadowMap.needsUpdate = true;
-      this.#shadowAge = 0;
-    }
     this.#renderer.render(this.#scene, this.#camera);
     this.#onFirstFrame?.();
     this.#onFirstFrame = undefined;

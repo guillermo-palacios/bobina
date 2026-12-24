@@ -4,7 +4,7 @@ import { Thumbnail } from "../../components/ui/Thumbnail";
 import { useFileActions } from "../../lib/useFileActions";
 import type { VideoInfo } from "../../lib/media";
 import { cancelItem, clearFinished, retryItem } from "./api";
-import { batchTitle, stagePercent, stageSummary, stageText, type ActiveItem, type DoneItem, type FailedItem, type QueueView } from "./queue";
+import { batchTitle, doneText, repeatedText, stagePercent, stageSummary, stageText, type ActiveItem, type DoneItem, type FailedItem, type QueueView } from "./queue";
 
 /** Lo que se ve en la pantalla de la pletina cuando manda la cola. */
 export function QueueScreen({ queue, folder, onOpenLibrary }: { queue: QueueView; folder: string; onOpenLibrary: () => void }) {
@@ -91,12 +91,12 @@ function DoneScreen({ item, folder }: { item: DoneItem; folder: string }) {
       <Backdrop video={item.video} />
       <div className="layer">
         <p className="screen-title">
-          {!problem && <span className="narrow-only">Guardado · </span>}
+          {!problem && <span className="narrow-only">{doneText(item)} · </span>}
           {item.video.title}
         </p>
         <div className="screen-row" role="status">
           <p className={problem ? "screen-text screen-detail" : "screen-result one-line wide-only"}>
-            {problem ?? "Guardado"}
+            {problem ?? doneText(item)}
           </p>
           <div className="screen-actions">
             <button type="button" className="screen-button screen-button-main" onClick={open}>
@@ -139,6 +139,7 @@ function BatchScreen({ queue, onOpenLibrary }: { queue: QueueView; onOpenLibrary
   const { done, failed } = queue;
   const retryable = failed.filter((item) => item.state.error.retryable);
   const [problem] = failed;
+  const repeated = repeatedText(done);
   return (
     <>
       {done.length > 0 && <Backdrop video={done[0].video} />}
@@ -151,6 +152,7 @@ function BatchScreen({ queue, onOpenLibrary }: { queue: QueueView; onOpenLibrary
               {failed.length > 1 && ` y ${failed.length - 1} más`}
             </p>
           )}
+          {!problem && repeated && <p className="screen-text screen-message">{repeated}</p>}
         </div>
         <div className="screen-actions">
           {retryable.length > 0 && (

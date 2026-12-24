@@ -81,6 +81,11 @@ export function App() {
     void clearFinished();
   };
 
+  // Bajar de internet no cansa al ordenador; preguntar a YouTube, unir y convertir, sí.
+  const stage = queue.active?.state.progress.stage;
+  const asking = compose.step === "searching" || (compose.step === "video" && compose.checking);
+  const isWorkingHard = asking || (stage !== undefined && stage !== "downloading");
+
   const screen = settingUp ? (
     <SetupScreen status={settingUp} />
   ) : compose.step === "searching" ? (
@@ -136,10 +141,10 @@ export function App() {
 
   return (
     <div className="frame">
-      <Sidebar section={visibleSection} disabled={!ready} onChange={setSection} />
       <TitleBar />
+      <Sidebar section={visibleSection} disabled={!ready} onChange={setSection} />
       <main className="sheet">
-        <Deck {...deckMotion(settingUp, queue)} theme={theme} hidden={!showsDeck}>
+        <Deck {...deckMotion(settingUp, queue)} light={isWorkingHard} theme={theme} hidden={!showsDeck}>
           {screen}
         </Deck>
         {content}

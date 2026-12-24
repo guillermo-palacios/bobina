@@ -2,9 +2,17 @@ import { useCallback, useRef, useState } from "react";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { parseLink } from "../../lib/links";
 import { toUserError, type Clip, type Quality, type UserError, type VideoInfo } from "../../lib/media";
-import { cancelProbe, probeLink } from "./api";
+import { cancelProbe, previewLink, probeLink } from "./api";
 
-export type VideoStep = { step: "video"; video: VideoInfo; quality: Quality; clip: Clip | null; trimming: boolean };
+export type VideoStep = {
+  step: "video";
+  video: VideoInfo;
+  /** Ya se puede guardar, pero aún no se sabe todo (falta la duración). */
+  checking: boolean;
+  quality: Quality;
+  clip: Clip | null;
+  trimming: boolean;
+};
 export type ListStep = { step: "list"; title: string; uploader: string | null; videos: VideoInfo[]; chosen: ReadonlySet<number> };
 
 /** Desde que se pega un enlace hasta que se pulsa Guardar. */
@@ -40,11 +48,28 @@ export function useCompose(usualQuality: Quality) {
         return;
       }
       setCompose({ step: "searching" });
+      const show = (video: VideoInfo, checking: boolean): VideoStep => ({
+        step: "video",
+        video,
+        checking,
+        quality: usualQuality,
+        clip: null,
+        trimming: false,
+      });
+      // Lo primero que se sepa del vídeo se enseña ya; la consulta completa sigue por detrás.
+      previewLink(link).then(
+        (video) => {
+          if (video && id === lastSearch.current) {
+            setCompose((current) => (current.step === "searching" ? show(video, true) : current));
+          }
+        },
+        () => undefined,
+      );
       let next: Compose = IDLE;
       try {
         const found = await probeLink(link);
         if (found?.kind === "video") {
-          next = { step: "video", video: found, quality: usualQuality, clip: null, trimming: false };
+          next = show(found, false);
         } else if (found) {
           const { title, uploader, videos } = found;
           next = { step: "list", title, uploader, videos, chosen: new Set(videos.keys()) };
@@ -52,7 +77,9 @@ export function useCompose(usualQuality: Quality) {
       } catch (err) {
         next = { step: "idle", problem: toUserError(err) };
       }
-      if (id === lastSearch.current) setCompose(next);
+      if (id !== lastSearch.current) return;
+      // Se conserva lo que se haya elegido mientras tanto.
+      setCompose((current) => (current.step === "video" && next.step === "video" ? { ...current, video: next.video, checking: false } : next));
     },
     [usualQuality],
   );

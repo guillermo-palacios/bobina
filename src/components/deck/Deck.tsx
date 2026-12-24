@@ -9,6 +9,8 @@ type Props = {
   /** De 0 a 1: cuánta cinta ha pasado de una bobina a la otra. */
   progress: number;
   running: boolean;
+  /** Se dibuja con menos cuadros porque el ordenador está ocupado. */
+  light: boolean;
   theme: DeckTheme;
   /** Se oculta sin desmontarla: montar la escena cuesta más que dejarla esperando. */
   hidden: boolean;
@@ -17,7 +19,7 @@ type Props = {
 };
 
 /** La página se puede usar desde el principio; las bobinas aparecen cuando están listas. */
-export function Deck({ progress, running, theme, hidden, children }: Props) {
+export function Deck({ progress, running, light, theme, hidden, children }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   // Cada `generation` es un dibujo nuevo, al que hay que contárselo todo otra vez.
@@ -38,7 +40,7 @@ export function Deck({ progress, running, theme, hidden, children }: Props) {
 
   useEffect(() => send({ type: "size", ...size }), [send, generation, size]);
   useEffect(() => send({ type: "theme", theme }), [send, generation, theme]);
-  useEffect(() => send({ type: "motion", motion: { progress, running } }), [send, generation, progress, running]);
+  useEffect(() => send({ type: "motion", motion: { progress, running, light } }), [send, generation, progress, running, light]);
   useEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => {

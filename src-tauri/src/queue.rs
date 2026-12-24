@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::commands::Probes;
 use crate::engine::{self, Engine};
 use crate::library::{self, Library};
 use crate::ytdlp::{
-    self, Clip, Control, Failure, MediaFormat, Problem, Quality, Request, Stage, UserError,
+    self, Clip, Control, Failure, Lookup, MediaFormat, Problem, Quality, Request, Stage, UserError,
     VideoInfo,
 };
 
@@ -35,6 +36,8 @@ pub struct NewItem {
     pub quality: Quality,
     #[serde(default)]
     pub clip: Option<Clip>,
+    #[serde(skip)]
+    pub lookup: Option<Arc<Lookup>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -56,6 +59,9 @@ pub struct Item {
     quality: Quality,
     #[serde(skip)]
     clip: Option<Clip>,
+    /// La consulta del vídeo, si ya se ha hecho o está en marcha.
+    #[serde(skip)]
+    lookup: Option<Arc<Lookup>>,
     dest_dir: PathBuf,
     state: ItemState,
 }
@@ -64,6 +70,10 @@ impl Item {
     /// El vídeo tal y como queda guardado: de un fragmento, solo cuenta el fragmento.
     fn saved_as(&self) -> VideoInfo {
         let mut video = self.video.clone();
+        // Si se guardó nada más pegar el enlace, la duración llegó después.
+        if video.duration.is_none() {
+            video.duration = self.lookup.as_ref().and_then(|lookup| lookup.duration());
+        }
         if let Some(clip) = self.clip {
             video.title.push_str(" (fragmento)");
             video.duration = Some(f64::from(clip.seconds()));
@@ -113,6 +123,7 @@ impl Queue {
                 format: item.format,
                 quality: item.quality,
                 clip: item.clip.filter(|clip| clip.seconds() > 0),
+                lookup: item.lookup,
                 dest_dir: dest_dir.to_path_buf(),
                 state: ItemState::Waiting,
             });
@@ -140,8 +151,29 @@ impl Queue {
     fn set_state(&mut self, id: u64, state: ItemState) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.state = state;
+            if item.is_finished() {
+                item.lookup = None; // si se repite, se pregunta de nuevo
+            }
             self.revision += 1;
         }
+    }
+
+    /// Mientras se descarga un vídeo, la consulta que conviene ir haciendo: la del siguiente.
+    fn prepare_next(&mut self) -> Option<Arc<Lookup>> {
+        let is_active = |item: &Item| matches!(item.state, ItemState::Active { .. });
+        if !self.items.iter().any(is_active) {
+            return None;
+        }
+        let next = self
+            .items
+            .iter_mut()
+            .find(|item| item.state == ItemState::Waiting)?;
+        if next.lookup.is_some() {
+            return None;
+        }
+        let lookup = Arc::new(Lookup::new(&next.video.url));
+        next.lookup = Some(lookup.clone());
+        Some(lookup)
     }
 
     fn remove(&mut self, id: u64) {
@@ -228,11 +260,16 @@ pub fn queue_snapshot(downloads: State<'_, Downloads>) -> QueueSnapshot {
 
 /// Pone vídeos en la cola, que empieza a vaciarse sola.
 #[tauri::command]
-pub fn enqueue(app: AppHandle, items: Vec<NewItem>, dest_dir: PathBuf) {
+pub fn enqueue(app: AppHandle, mut items: Vec<NewItem>, dest_dir: PathBuf) {
     log::info!("A la cola: {} para {}", items.len(), dest_dir.display());
+    let probes = app.state::<Probes>();
+    for item in &mut items {
+        item.lookup = probes.claim(&item.video.url);
+    }
     app.state::<Downloads>()
         .change(&app, |queue| queue.add(items, &dest_dir));
     work(&app);
+    prepare_next(&app);
 }
 
 /// Quita un vídeo de la cola; si es el que se está descargando, detiene la descarga.
@@ -248,6 +285,7 @@ pub fn cancel_item(app: AppHandle, id: u64) {
         }
     }
     downloads.change(&app, |queue| queue.remove(id));
+    prepare_next(&app);
 }
 
 #[tauri::command]
@@ -265,6 +303,25 @@ pub fn retry_item(app: AppHandle, id: u64) {
     app.state::<Downloads>()
         .change(&app, |queue| queue.retry(id));
     work(&app);
+    prepare_next(&app);
+}
+
+/// Va haciendo la consulta del vídeo siguiente: cuando le toque, empezará a bajar enseguida.
+fn prepare_next(app: &AppHandle) {
+    if !app.state::<Engine>().is_usable() {
+        return;
+    }
+    let Some(lookup) = app.state::<Downloads>().lock().queue.prepare_next() else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        // Si falla, la descarga lo intentará por su cuenta y explicará el motivo.
+        if let Err(err) = &*lookup.run(engine.tools(), engine.lock()) {
+            log::warn!("No se pudo adelantar la consulta siguiente: {err:?}");
+        }
+    });
 }
 
 /// Arranca el hilo que vacía la cola, si no hay ya uno.
@@ -287,6 +344,7 @@ fn work(app: &AppHandle) {
                 emit(&app, QUEUE_EVENT, &shared.queue.snapshot());
                 (item, shared.control.clone())
             };
+            prepare_next(&app);
             let result = process(&app, &item, &control);
             show_in_taskbar(&app, None);
             match result {
@@ -337,9 +395,17 @@ fn process(app: &AppHandle, item: &Item, control: &Control) -> Result<PathBuf, F
     log::info!("Descargando {request:?}");
     let mut reporter = Reporter::new(app, item.id);
     let tools = engine.tools();
-    let result = ytdlp::download(tools, engine.lock(), &request, control, &mut |stage| {
-        reporter.report(stage);
-    });
+    let lookup = item.lookup.as_deref();
+    let result = ytdlp::download(
+        tools,
+        engine.lock(),
+        &request,
+        lookup,
+        control,
+        &mut |stage| {
+            reporter.report(stage);
+        },
+    );
     let _ = std::fs::remove_dir_all(&tools.temp_dir);
     result
 }
@@ -499,6 +565,23 @@ mod tests {
         // Solo se repite lo que falló.
         queue.retry(first.id);
         assert_eq!(titles(&queue), ["b", "a"]);
+    }
+
+    #[test]
+    fn only_the_next_video_is_prepared_and_only_during_a_download() {
+        let mut queue = queue_with(&["a", "b", "c"]);
+        assert!(queue.prepare_next().is_none());
+        let first = queue.start_next().unwrap();
+        assert!(queue.prepare_next().is_some());
+        assert!(queue.prepare_next().is_none(), "ya está en marcha");
+        assert!(queue.items[1].lookup.is_some());
+        assert!(queue.items[2].lookup.is_none());
+        // Al repetir algo que falló se pregunta de nuevo.
+        queue.set_state(first.id, done());
+        let second = queue.start_next().unwrap();
+        queue.set_state(second.id, failed());
+        queue.retry(second.id);
+        assert!(queue.items.iter().all(|item| item.lookup.is_none()));
     }
 
     #[test]

@@ -3,15 +3,16 @@
 # Bobina
 
 **Guarda vídeos y música de YouTube en tu ordenador.** Una aplicación de escritorio para Windows
-11 pensada para cualquiera: se pega el enlace, se pulsa **Guardar vídeo** o **Guardar música** y ya
+11 pensada para cualquiera: se pega el enlace, se pulsa **Guardar vídeo** o **Guardar audio** y ya
 está. Sin anuncios, sin cuentas y sin nada que configurar.
 
 ![Bobina descargando un vídeo](docs/descargando.png)
 
 ## Qué hace
 
-- **Vídeo en MP4 y música en MP3**, con su carátula, título y artista. Los vídeos se guardan en un
+- **Vídeo en MP4 y audio en MP3**, con su carátula, título y artista. Los vídeos se guardan en un
   formato (H.264) que también leen las teles y los equipos con años.
+- **Rápida**: el vídeo aparece nada más pegar el enlace, y se puede guardar sin esperar a nada más.
 - **Cola y listas de reproducción**: se pueden ir añadiendo enlaces mientras otro se descarga, y de una
   lista se eligen los vídeos que interesan.
 - **Calidad a elegir**: normal, máxima (hasta 4K) u ocupa poco.
@@ -50,7 +51,20 @@ de servicio de YouTube. El proyecto no está afiliado a YouTube ni a Google.
   cambios por eventos.
 - **Programas externos**: `yt-dlp`, `ffmpeg` y `deno` (que yt-dlp necesita para YouTube). No van en el
   instalador: se descargan de sus páginas oficiales de GitHub, y si alguno desaparece se repone solo.
-  `yt-dlp` se actualiza cada pocos días y también cuando una descarga falla por estar anticuado.
+  `yt-dlp` se actualiza cada pocos días y también cuando algo falla por estar anticuado.
+
+### Por qué no hace esperar
+
+Preguntar a YouTube por un vídeo tarda unos cinco segundos, y después obliga a esperar otros tres antes
+de empezar a bajar. Para que casi no se note:
+
+- El título y la portada llegan al instante de un servicio más ligero (`preview.rs`), y la pregunta
+  completa sigue por detrás.
+- La descarga aprovecha esa respuesta en vez de preguntar otra vez (`ytdlp/lookup.rs`).
+- Mientras baja un vídeo de la cola, se va preguntando por el siguiente.
+- `yt-dlp` se usa en su versión en carpeta: la de un solo archivo se descomprime cada vez que arranca.
+- Mientras el ordenador consulta o convierte, la pletina se dibuja con la mitad de cuadros: en un portátil,
+  la gráfica y el procesador se reparten la misma potencia.
 
 ### Motor
 
@@ -58,12 +72,15 @@ de servicio de YouTube. El proyecto no está afiliado a YouTube ni a Google.
 |---|---|
 | `queue.rs` | La cola: añadir, cancelar, reintentar y quitar; una descarga cada vez |
 | `ytdlp/args.rs` | Opciones de yt-dlp: calidades, carátula y fragmentos |
-| `ytdlp/probe.rs` | Datos de un enlace antes de descargarlo |
+| `preview.rs` | Título y portada de un vídeo, al instante |
+| `ytdlp/probe.rs` | Todos los datos de un enlace antes de descargarlo |
+| `ytdlp/lookup.rs` | Comparte esa consulta entre la pantalla y la descarga |
+| `ytdlp/update.rs` | Pone al día yt-dlp |
 | `ytdlp/run.rs`, `output.rs` | Ejecución de yt-dlp y lectura de su progreso |
 | `ytdlp/errors.rs` | Qué ha fallado, si merece la pena reintentar y cómo contarlo |
 | `ytdlp/place.rs` | Lleva lo terminado a su carpeta sin pisar nada: «Título (2)» |
 | `library.rs` | La biblioteca, en un archivo JSON |
-| `engine.rs` | Instala y mantiene al día los programas externos |
+| `engine.rs` | Instala los programas externos y repone los que falten |
 | `migrate.rs` | Primer arranque: trae lo que había en Grabo |
 | `job.rs` | Al cancelar o cerrar, termina yt-dlp y todos sus subprocesos |
 
@@ -110,7 +127,7 @@ cargo test --lib -- --ignored          # descargas reales; necesita Bobina ya co
 ## Publicar una versión
 
 1. Sube la versión en `package.json` y `src-tauri/Cargo.toml`.
-2. Crea la etiqueta: `git tag v2.0.1 && git push origin v2.0.1`.
+2. Crea la etiqueta: `git tag v2.1.1 && git push origin v2.1.1`.
 3. GitHub genera el instalador firmado y deja la Release **en borrador**. Al publicarla, las apps
    instaladas avisan de que hay una versión nueva.
 
@@ -123,7 +140,7 @@ la mantenga debe conservar una copia: sin ella, las apps instaladas no aceptan m
 |---|---|
 | Programas externos y biblioteca | `%APPDATA%\com.bobina.desktop` |
 | Registro de errores | `%LOCALAPPDATA%\com.bobina.desktop\logs\Bobina.log` |
-| Descargas a medias | `%LOCALAPPDATA%\com.bobina.desktop\partial` (se limpia sola) |
+| Descargas a medias y consultas | `partial` y `consultas`, en `%LOCALAPPDATA%\com.bobina.desktop` (se limpian solas) |
 
 ## Licencia
 

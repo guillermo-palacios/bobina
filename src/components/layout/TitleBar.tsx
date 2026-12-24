@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { error as logError } from "@tauri-apps/plugin-log";
+import { Logo } from "../ui/icons";
 
 const run = (action: Promise<void>) => void action.catch((err) => logError(`Acción de ventana fallida: ${err}`));
 
@@ -18,6 +19,7 @@ export function TitleBar() {
 
   return (
     <header className="title-bar" data-tauri-drag-region>
+      <Logo className="title-logo" />
       <WindowButton label="Minimizar" path="M0 5.5h10" onClick={() => run(getCurrentWindow().minimize())} />
       <WindowButton
         label={maximized ? "Restaurar" : "Maximizar"}

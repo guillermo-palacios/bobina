@@ -51,7 +51,7 @@ describe("los textos", () => {
   it("resumen una tanda", () => {
     const view = (...items: QueueItem[]) => viewQueue(snapshot(1, ...items));
     expect(batchTitle(view(item(1, done), item(2, done)))).toBe("2 vídeos guardados");
-    expect(batchTitle(view(item(1, done, "audio"), item(2, done, "audio")))).toBe("2 canciones guardadas");
+    expect(batchTitle(view(item(1, done, "audio"), item(2, done, "audio")))).toBe("2 audios guardados");
     expect(batchTitle(view(item(1, done, "audio"), item(2, done)))).toBe("2 archivos guardados");
     expect(batchTitle(view(item(1, done), item(2, failed), item(3, done)))).toBe("2 de 3 guardados");
   });

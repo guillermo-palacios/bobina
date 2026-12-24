@@ -19,7 +19,7 @@ use crate::process;
 const STDERR_TAIL: usize = 20;
 
 /// Permite cancelar desde otro hilo el proceso en marcha, con todos sus subprocesos.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Control {
     cancelled: AtomicBool,
     running: Mutex<Option<Arc<Job>>>,

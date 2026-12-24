@@ -5,61 +5,76 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tauri::{AppHandle, Manager, State};
 
 use crate::engine::{self, Engine};
-use crate::link;
 use crate::queue::Downloads;
-use crate::ytdlp::{self, Control, Failure, Found, ProbeError, Problem, UserError};
+use crate::ytdlp::{Failure, Found, Lookup, ProbeError, Problem, UserError, VideoInfo};
+use crate::{link, preview};
 
-/// La consulta en curso. Solo hay una: pegar otro enlace abandona la anterior.
+/// La última consulta. Solo hay una: pegar otro enlace abandona la anterior.
 #[derive(Default)]
-pub struct Probes(Mutex<Arc<Control>>);
+pub struct Probes(Mutex<Option<Arc<Lookup>>>);
 
 impl Probes {
-    fn replace(&self) -> Arc<Control> {
+    fn replace(&self, next: Option<Arc<Lookup>>) {
         let mut current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        current.cancel();
-        *current = Arc::default();
-        current.clone()
+        if let Some(previous) = std::mem::replace(&mut *current, next) {
+            previous.abandon();
+        }
+    }
+
+    /// La consulta de ese vídeo, terminada o en marcha, para aprovecharla al descargarlo.
+    pub fn claim(&self, video_url: &str) -> Option<Arc<Lookup>> {
+        let current = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let lookup = current.as_ref().filter(|it| it.is_about(video_url))?;
+        lookup.keep();
+        Some(lookup.clone())
     }
 }
 
-/// Título, miniatura y duración de lo que hay en `url`. `None` si la consulta se abandonó.
+/// Título, canal y miniatura al instante, mientras llega la respuesta de [`probe_link`]. `None` si
+/// el enlace no es de un solo vídeo de YouTube o no se ha podido saber.
+#[tauri::command]
+pub async fn preview_link(app: AppHandle, url: String) -> Option<VideoInfo> {
+    let url = link::normalize(&url)?;
+    preview::fetch(app.state::<Engine>().client(), &url).await
+}
+
+/// Todo lo que hay en `url`: un vídeo, o los de una lista. `None` si la consulta se abandonó.
 #[tauri::command]
 pub async fn probe_link(app: AppHandle, url: String) -> Result<Option<Found>, UserError> {
     let url = link::normalize(&url).ok_or_else(|| Problem::NotAVideo.user_error())?;
     if link::is_channel(&url) {
         return Err(Problem::Channel.user_error());
     }
-    let control = app.state::<Probes>().replace();
+    if !app.state::<Engine>().is_usable() {
+        engine::repair(&app);
+        return Err(Problem::Engine.user_error());
+    }
+    log::info!("Consultando {url}");
+    let lookup = Arc::new(Lookup::new(&url));
+    app.state::<Probes>().replace(Some(lookup.clone()));
     let task = tauri::async_runtime::spawn_blocking(move || {
         let engine = app.state::<Engine>();
-        if !engine.is_usable() {
-            engine::repair(&app);
-            return Err(Problem::Engine.user_error());
-        }
-        log::info!("Consultando {url}");
-        let result = engine
-            .lock()
-            .shared(|| ytdlp::probe(engine.tools(), &url, &control));
-        match result {
-            Ok(found) => Ok(Some(found)),
-            Err(ProbeError::Failed(Failure::Cancelled)) => Ok(None),
-            Err(ProbeError::Unsuitable(problem)) => Err(problem.user_error()),
-            Err(ProbeError::Failed(failure)) => {
-                log::error!("No se pudo consultar {url}: {failure}");
-                Err(failure.user_error())
-            }
-        }
+        lookup.run(engine.tools(), engine.lock())
     });
-    task.await.unwrap_or_else(|err| {
+    let outcome = task.await.map_err(|err| {
         log::error!("La consulta terminó de forma inesperada: {err}");
-        Err(UserError::unexpected())
-    })
+        UserError::unexpected()
+    })?;
+    match &*outcome {
+        Ok(answer) => Ok(Some(answer.found.clone())),
+        Err(ProbeError::Failed(Failure::Cancelled)) => Ok(None),
+        Err(ProbeError::Unsuitable(problem)) => Err(problem.user_error()),
+        Err(ProbeError::Failed(failure)) => {
+            log::error!("No se pudo consultar {url}: {failure}");
+            Err(failure.user_error())
+        }
+    }
 }
 
 /// Abandona la consulta en curso, si la hay.
 #[tauri::command]
 pub fn cancel_probe(probes: State<'_, Probes>) {
-    probes.replace();
+    probes.replace(None);
 }
 
 /// Cierra la app aunque haya descargas en marcha (la interfaz ya lo ha preguntado).

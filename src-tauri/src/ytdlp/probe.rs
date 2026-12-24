@@ -1,12 +1,15 @@
 //! Datos de un enlace antes de descargarlo: un vídeo, o todos los de una lista.
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 use super::errors::{Failure, Problem};
+use super::lookup::{Answer, InfoFile, Outcome};
 use super::run::{run, Control, Source};
 use super::{args, Tools};
+use crate::link;
 
 /// Una lista más larga se corta aquí: nadie marca a mano más de quinientos vídeos.
 const LIST_LIMIT: usize = 500;
@@ -79,7 +82,7 @@ struct Raw {
     entries: Option<Vec<Option<Raw>>>,
 }
 
-pub fn probe(tools: &Tools, url: &str, control: &Control) -> Result<Found, ProbeError> {
+pub fn probe(tools: &Tools, url: &str, control: &Control) -> Outcome {
     let mut json = String::new();
     run(
         &tools.yt_dlp,
@@ -91,14 +94,28 @@ pub fn probe(tools: &Tools, url: &str, control: &Control) -> Result<Found, Probe
             _ => log::info!("yt-dlp: {line}"),
         },
     )?;
-    interpret(&json, url)
+    let raw = parse(&json)?;
+    let info = if raw.is_list() {
+        None
+    } else {
+        InfoFile::save(&tools.info_dir, &json)
+            .inspect_err(|err| log::warn!("No se pudo guardar la consulta: {err}"))
+            .ok()
+    };
+    Ok(Answer {
+        found: interpret(raw, url)?,
+        info: info.map(Arc::new),
+        at: Instant::now(),
+    })
 }
 
-fn interpret(json: &str, asked_url: &str) -> Result<Found, ProbeError> {
-    let raw: Raw = serde_json::from_str(json).map_err(|err| {
-        ProbeError::Failed(Failure::exit(Some(0), format!("datos ilegibles: {err}")))
-    })?;
-    if raw.kind.as_deref() != Some("playlist") {
+fn parse(json: &str) -> Result<Raw, Failure> {
+    serde_json::from_str(json)
+        .map_err(|err| Failure::exit(Some(0), format!("datos ilegibles: {err}")))
+}
+
+fn interpret(raw: Raw, asked_url: &str) -> Result<Found, ProbeError> {
+    if !raw.is_list() {
         if let Some(problem) = unsuitable(&raw) {
             return Err(ProbeError::Unsuitable(problem));
         }
@@ -114,10 +131,7 @@ fn interpret(json: &str, asked_url: &str) -> Result<Found, ProbeError> {
         .flatten()
         .collect();
     // El enlace de un canal es una lista de listas (vídeos, Shorts, directos...).
-    if entries
-        .iter()
-        .any(|entry| entry.kind.as_deref() == Some("playlist"))
-    {
+    if entries.iter().any(Raw::is_list) {
         return Err(ProbeError::Unsuitable(Problem::Channel));
     }
     let mut videos: Vec<VideoInfo> = entries
@@ -154,20 +168,20 @@ fn unsuitable(raw: &Raw) -> Option<Problem> {
 }
 
 impl Raw {
+    fn is_list(&self) -> bool {
+        self.kind.as_deref() == Some("playlist")
+    }
+
     fn into_video(self, asked_url: &str) -> VideoInfo {
         let is_youtube = self.extractor_key.as_deref() == Some("Youtube");
         let youtube_id = self.id.as_deref().filter(|_| is_youtube);
         VideoInfo {
-            // Dirección limpia: sin la lista ni los parámetros de seguimiento.
             url: youtube_id
-                .map(|id| format!("https://www.youtube.com/watch?v={id}"))
+                .map(link::watch_url)
                 .or(self.webpage_url)
                 .or(self.url)
                 .unwrap_or_else(|| asked_url.to_owned()),
-            // Existe para todos los vídeos y pesa poco.
-            thumbnail: youtube_id
-                .map(|id| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"))
-                .or(self.thumbnail),
+            thumbnail: youtube_id.map(link::thumbnail_url).or(self.thumbnail),
             title: self
                 .title
                 .filter(|title| !title.trim().is_empty())
@@ -184,6 +198,10 @@ mod tests {
 
     const ASKED: &str = "https://youtu.be/jNQXAC9IVRw?si=abc";
 
+    fn read(json: &str) -> Result<Found, ProbeError> {
+        interpret(parse(json)?, ASKED)
+    }
+
     #[test]
     fn a_video_gets_a_clean_address_and_a_light_thumbnail() {
         // Campos reales de `yt-dlp -J`, sin los que no se usan.
@@ -191,7 +209,7 @@ mod tests {
             "duration":19,"thumbnail":"https://i.ytimg.com/vi/x/maxres.jpg","live_status":"not_live",
             "extractor_key":"Youtube","webpage_url":"https://www.youtube.com/watch?v=jNQXAC9IVRw","formats":[{}]}"#;
         assert_eq!(
-            interpret(json, ASKED).unwrap(),
+            read(json).unwrap(),
             Found::Video(VideoInfo {
                 url: "https://www.youtube.com/watch?v=jNQXAC9IVRw".into(),
                 title: "Me at the zoo".into(),
@@ -210,7 +228,7 @@ mod tests {
             {"_type":"url","ie_key":"Youtube","id":"c","url":"https://www.youtube.com/watch?v=c","title":"En directo","live_status":"is_live"},
             null,
             {"_type":"url","ie_key":"Youtube","id":"d","url":"https://www.youtube.com/watch?v=d","title":"Dos","duration":null}]}"#;
-        let Found::List { title, videos, .. } = interpret(json, ASKED).unwrap() else {
+        let Found::List { title, videos, .. } = read(json).unwrap() else {
             panic!("no es una lista");
         };
         assert_eq!(title, "Para el coche");
@@ -220,7 +238,7 @@ mod tests {
 
     #[test]
     fn explains_what_is_not_a_video() {
-        let problem = |json: &str| match interpret(json, ASKED) {
+        let problem = |json: &str| match read(json) {
             Err(ProbeError::Unsuitable(problem)) => problem,
             other => panic!("{other:?}"),
         };
@@ -241,6 +259,6 @@ mod tests {
     #[test]
     fn a_list_with_one_video_is_just_a_video() {
         let json = r#"{"_type":"playlist","title":"L","entries":[{"id":"a","title":"Una","duration":1,"url":"https://x.com/a"}]}"#;
-        assert!(matches!(interpret(json, ASKED), Ok(Found::Video(_))));
+        assert!(matches!(read(json), Ok(Found::Video(_))));
     }
 }

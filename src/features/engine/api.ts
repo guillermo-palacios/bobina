@@ -7,6 +7,7 @@ export type EngineStatus =
   | {
       state: "installing";
       phase: "downloading" | "preparing";
+      firstTime: boolean;
       downloadedBytes: number;
       totalBytes: number | null;
     }

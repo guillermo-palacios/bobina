@@ -7,7 +7,6 @@
 //! componente está completo. Así una descarga cortada nunca deja un motor a medias.
 
 use std::convert::Infallible;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::error::AppError;
 use crate::net::{self, DownloadProgress};
 use crate::ytdlp::{self, Control, ToolLock, Tools};
-use crate::{archive, process};
+use crate::{archive, files, process};
 
 /// Evento con el que se notifica al frontend cada cambio de estado.
 pub const STATUS_EVENT: &str = "engine-status";
@@ -32,20 +31,23 @@ const VALIDATION_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy)]
 enum Package {
-    /// El ejecutable se descarga tal cual.
-    Exe,
-    /// Zip del que se extraen los archivos cuya ruta acepta el filtro.
-    Zip(fn(&str) -> bool),
+    /// Zip del que se extraen, sin carpetas, los archivos cuya ruta acepta el filtro.
+    Files(fn(&str) -> bool),
+    /// Zip que se conserva entero, en una carpeta con el nombre del componente.
+    Folder,
 }
 
-const YT_DLP_EXE: &str = "yt-dlp.exe";
+const YT_DLP_EXE: &str = r"yt-dlp\yt-dlp.exe";
+/// La versión de un solo archivo que usaba Bobina 2.0.
+const OLD_YT_DLP: [&str; 3] = ["yt-dlp.exe", "yt-dlp.exe.old", "yt-dlp.revisado"];
 const DENO_EXE: &str = "deno.exe";
 
 struct Component {
     name: &'static str,
     url: &'static str,
     package: Package,
-    /// Ejecutable principal: marca el componente como instalado y se usa para validarlo.
+    /// Ejecutable principal, dentro de `bin`: marca el componente como instalado y sirve para
+    /// validarlo.
     exe: &'static str,
     version_arg: &'static str,
 }
@@ -53,8 +55,8 @@ struct Component {
 const COMPONENTS: &[Component] = &[
     Component {
         name: "yt-dlp",
-        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
-        package: Package::Exe,
+        url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip",
+        package: Package::Folder,
         exe: YT_DLP_EXE,
         version_arg: "--version",
     },
@@ -63,16 +65,15 @@ const COMPONENTS: &[Component] = &[
     Component {
         name: "ffmpeg",
         url: "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip",
-        package: Package::Zip(is_ffmpeg_file),
+        package: Package::Files(is_ffmpeg_file),
         exe: "ffmpeg.exe",
         version_arg: "-version",
     },
-    // yt-dlp necesita un runtime de JavaScript para superar los retos de YouTube, y busca
-    // `deno.exe` junto a `yt-dlp.exe`.
+    // yt-dlp necesita un runtime de JavaScript para superar los retos de YouTube.
     Component {
         name: "deno",
         url: "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip",
-        package: Package::Zip(is_deno_file),
+        package: Package::Files(is_deno_file),
         exe: DENO_EXE,
         version_arg: "--version",
     },
@@ -103,6 +104,8 @@ pub enum EngineStatus {
     Checking,
     Installing {
         phase: InstallPhase,
+        /// No hay nada instalado; si no, solo falta alguna pieza.
+        first_time: bool,
         downloaded_bytes: u64,
         total_bytes: Option<u64>,
     },
@@ -148,6 +151,10 @@ impl Engine {
         &self.lock
     }
 
+    pub fn client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     /// Instalado y sin ningún ejecutable desaparecido desde entonces (p. ej., por el antivirus).
     pub fn is_usable(&self) -> bool {
         self.snapshot().status == EngineStatus::Ready
@@ -187,9 +194,11 @@ pub fn init(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         ffmpeg_dir: bin_dir.clone(),
         deno: bin_dir.join(DENO_EXE),
         temp_dir: app.path().app_cache_dir()?.join("partial"),
+        info_dir: app.path().app_cache_dir()?.join("consultas"),
     };
     // Restos de una descarga que se cortó al apagar el ordenador.
     let _ = std::fs::remove_dir_all(&tools.temp_dir);
+    let _ = std::fs::remove_dir_all(&tools.info_dir);
     app.manage(Engine {
         bin_dir,
         tools,
@@ -244,8 +253,7 @@ fn spawn_setup(app: AppHandle) {
 }
 
 /// Cada pocos días comprueba en segundo plano si hay una versión nueva de yt-dlp. Así los cambios de
-/// YouTube casi nunca llegan a notarse. Si justo entonces se pega un enlace, la consulta espera a
-/// que termine.
+/// YouTube casi nunca llegan a notarse.
 fn keep_updated(engine: &Engine) {
     if !ytdlp::is_update_due(&engine.tools.yt_dlp) {
         return;
@@ -276,6 +284,7 @@ async fn install_missing(app: &AppHandle, engine: &Engine) -> Result<(), AppErro
     );
 
     let staging = engine.bin_dir.join(".tmp");
+    let first_time = missing.len() == COMPONENTS.len();
     // Restos de una instalación interrumpida; si algo sigue bloqueado se sobrescribirá.
     let _ = tokio::fs::remove_dir_all(&staging).await;
     tokio::fs::create_dir_all(&staging).await?;
@@ -297,7 +306,7 @@ async fn install_missing(app: &AppHandle, engine: &Engine) -> Result<(), AppErro
     // así nunca puede publicar un estado posterior al resultado final.
     let results = match future::select(
         pin!(installs),
-        pin!(report_progress(app, engine, &progress)),
+        pin!(report_progress(app, engine, first_time, &progress)),
     )
     .await
     {
@@ -306,12 +315,17 @@ async fn install_missing(app: &AppHandle, engine: &Engine) -> Result<(), AppErro
     };
 
     let _ = tokio::fs::remove_dir_all(&staging).await;
-    results.into_iter().collect()
+    results.into_iter().collect::<Result<(), AppError>>()?;
+    for file in OLD_YT_DLP {
+        let _ = tokio::fs::remove_file(engine.bin_dir.join(file)).await;
+    }
+    Ok(())
 }
 
 async fn report_progress(
     app: &AppHandle,
     engine: &Engine,
+    first_time: bool,
     progress: &[DownloadProgress],
 ) -> Infallible {
     loop {
@@ -324,6 +338,7 @@ async fn report_progress(
             app,
             EngineStatus::Installing {
                 phase,
+                first_time,
                 downloaded_bytes: progress.iter().map(DownloadProgress::downloaded).sum(),
                 total_bytes: progress.iter().map(DownloadProgress::total).sum(),
             },
@@ -345,18 +360,29 @@ async fn install_component(
     let unpack_dir = staging.join(component.name);
     let bin_dir = bin_dir.to_path_buf();
     blocking(move || {
-        let files = unpack(component, &download, &unpack_dir)?;
-        let version = validate(component, &unpack_dir.join(component.exe))?;
-        for file in files
-            .iter()
-            .filter(|file| !file.eq_ignore_ascii_case(component.exe))
-        {
-            move_file(&unpack_dir.join(file), &bin_dir.join(file))?;
-        }
-        move_file(
-            &unpack_dir.join(component.exe),
-            &bin_dir.join(component.exe),
-        )?;
+        std::fs::create_dir_all(&unpack_dir)?;
+        let version = match component.package {
+            Package::Files(select) => {
+                let names = archive::extract(&download, &unpack_dir, select)?;
+                let version = validate(component, &unpack_dir.join(component.exe))?;
+                // El ejecutable principal, el último: si está, no falta nada.
+                let (exe, others): (Vec<_>, Vec<_>) = names
+                    .iter()
+                    .partition(|name| name.eq_ignore_ascii_case(component.exe));
+                for name in others.into_iter().chain(exe) {
+                    files::rename(&unpack_dir.join(name), &bin_dir.join(name))?;
+                }
+                version
+            }
+            Package::Folder => {
+                let folder = unpack_dir.join(component.name);
+                archive::extract_all(&download, &folder)?;
+                let version = validate(component, &unpack_dir.join(component.exe))?;
+                files::replace_dir(&folder, &bin_dir.join(component.name))?;
+                version
+            }
+        };
+        let _ = std::fs::remove_file(&download);
         if component.exe == YT_DLP_EXE {
             ytdlp::mark_updated(&bin_dir.join(YT_DLP_EXE)); // recién bajado: es la última
         }
@@ -364,31 +390,6 @@ async fn install_component(
         Ok(())
     })
     .await
-}
-
-/// Deja los archivos del componente en `dir` y devuelve sus nombres.
-fn unpack(component: &Component, download: &Path, dir: &Path) -> Result<Vec<String>, AppError> {
-    std::fs::create_dir_all(dir)?;
-    match component.package {
-        Package::Exe => {
-            move_file(download, &dir.join(component.exe))?;
-            Ok(vec![component.exe.to_owned()])
-        }
-        Package::Zip(select) => {
-            let files = archive::extract(download, dir, select)?;
-            let _ = std::fs::remove_file(download);
-            if !files
-                .iter()
-                .any(|file| file.eq_ignore_ascii_case(component.exe))
-            {
-                return Err(AppError::BrokenComponent {
-                    name: component.name,
-                    detail: format!("el zip no contiene {}", component.exe),
-                });
-            }
-            Ok(files)
-        }
-    }
 }
 
 /// Ejecuta el componente para confirmar que funciona; devuelve la primera línea de su versión.
@@ -413,21 +414,6 @@ fn validate(component: &Component, exe: &Path) -> Result<String, AppError> {
         .unwrap_or_default()
         .trim()
         .to_owned())
-}
-
-/// Windows puede mantener bloqueado unos instantes un archivo recién creado (antivirus,
-/// indexador), así que el renombrado se reintenta antes de darlo por fallido.
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut attempt = 1;
-    loop {
-        match std::fs::rename(from, to) {
-            Err(err) if attempt < 10 && err.kind() != ErrorKind::NotFound => {
-                std::thread::sleep(Duration::from_millis(300));
-                attempt += 1;
-            }
-            result => return result,
-        }
-    }
 }
 
 async fn blocking<T, F>(task: F) -> Result<T, AppError>
@@ -469,6 +455,7 @@ mod tests {
             revision: 3,
             status: EngineStatus::Installing {
                 phase: InstallPhase::Downloading,
+                first_time: true,
                 downloaded_bytes: 10,
                 total_bytes: None,
             },
@@ -479,6 +466,7 @@ mod tests {
                 "revision": 3,
                 "state": "installing",
                 "phase": "downloading",
+                "firstTime": true,
                 "downloadedBytes": 10,
                 "totalBytes": null
             })

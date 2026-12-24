@@ -2,6 +2,7 @@ mod archive;
 mod commands;
 mod engine;
 mod error;
+mod files;
 mod folders;
 mod job;
 mod library;
@@ -9,6 +10,7 @@ mod link;
 mod media;
 mod migrate;
 mod net;
+mod preview;
 mod process;
 mod queue;
 mod ytdlp;
@@ -98,6 +100,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::preview_link,
             commands::probe_link,
             commands::cancel_probe,
             commands::quit,

@@ -21,6 +21,7 @@ pub fn is_channel(url: &str) -> bool {
     let Some((host, path)) = split(url) else {
         return false;
     };
+    let path = path.to_ascii_lowercase();
     let youtube = host == "youtube.com" || host.ends_with(".youtube.com");
     youtube
         && ["/@", "/channel/", "/c/", "/user/"]
@@ -28,14 +29,51 @@ pub fn is_channel(url: &str) -> bool {
             .any(|prefix| path.starts_with(prefix))
 }
 
-/// Dominio y ruta, en minúsculas.
-fn split(url: &str) -> Option<(String, String)> {
-    let lower = url.to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))?;
+/// Identificador del vídeo, si es el enlace de un vídeo de YouTube (en cualquiera de sus formas).
+pub fn youtube_id(url: &str) -> Option<&str> {
+    let (host, path) = split(url)?;
+    let first_segment = |rest: &'_ str| rest.find(['/', '?', '#', '&']).unwrap_or(rest.len());
+    let id = if host == "youtu.be" {
+        let rest = path.strip_prefix('/')?;
+        &rest[..first_segment(rest)]
+    } else if host == "youtube.com" || host.ends_with(".youtube.com") {
+        if let Some(query) = path.strip_prefix("/watch?") {
+            let query = query.split('#').next()?;
+            query.split('&').find_map(|pair| pair.strip_prefix("v="))?
+        } else {
+            let rest = ["/shorts/", "/live/", "/embed/"]
+                .iter()
+                .find_map(|prefix| path.strip_prefix(prefix))?;
+            &rest[..first_segment(rest)]
+        }
+    } else {
+        return None;
+    };
+    let valid = id.len() == 11
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    valid.then_some(id)
+}
+
+/// Dirección limpia: sin la lista ni los parámetros de seguimiento.
+pub fn watch_url(id: &str) -> String {
+    format!("https://www.youtube.com/watch?v={id}")
+}
+
+/// Existe para todos los vídeos y pesa poco; la interfaz pide otros tamaños si le hacen falta.
+pub fn thumbnail_url(id: &str) -> String {
+    format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")
+}
+
+/// Dominio (en minúsculas) y ruta con su consulta.
+fn split(url: &str) -> Option<(String, &str)> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    Some((rest[..end].to_owned(), rest[end..].to_owned()))
+    Some((rest[..end].to_ascii_lowercase(), &rest[end..]))
 }
 
 #[cfg(test)]
@@ -71,6 +109,30 @@ mod tests {
             "https://localhost",
         ] {
             assert_eq!(normalize(input), None, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn finds_the_video_in_any_youtube_link() {
+        for url in [
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "https://youtu.be/jNQXAC9IVRw?si=abc",
+            "HTTPS://M.YouTube.com/watch?app=desktop&v=jNQXAC9IVRw&list=PL1#t=3",
+            "https://music.youtube.com/watch?v=jNQXAC9IVRw&si=x",
+            "https://www.youtube.com/shorts/jNQXAC9IVRw?feature=share",
+            "https://www.youtube.com/live/jNQXAC9IVRw/",
+        ] {
+            assert_eq!(youtube_id(url), Some("jNQXAC9IVRw"), "{url}");
+        }
+        for url in [
+            "https://www.youtube.com/playlist?list=PLFgquLnL59alCl",
+            "https://www.youtube.com/@RumboSur",
+            "https://www.youtube.com/watch?v=corto",
+            "https://youtu.be/",
+            "https://example.com/watch?v=jNQXAC9IVRw",
+            "https://notyoutube.com/watch?v=jNQXAC9IVRw",
+        ] {
+            assert_eq!(youtube_id(url), None, "{url}");
         }
     }
 

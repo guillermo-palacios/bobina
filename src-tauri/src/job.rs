@@ -20,6 +20,7 @@ mod imp {
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
 
+    #[derive(Debug)]
     pub struct Job(HANDLE);
 
     // SAFETY: un handle de Job Object es un objeto del kernel que se puede usar desde cualquier hilo.
@@ -86,6 +87,7 @@ mod imp {
     use std::process::{Child, Command};
     use std::sync::{Mutex, PoisonError};
 
+    #[derive(Debug)]
     pub struct Job(Mutex<Option<u32>>);
 
     impl Job {

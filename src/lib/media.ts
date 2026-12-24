@@ -31,5 +31,5 @@ export const toUserError = (err: unknown): UserError =>
 export const QUALITIES: Array<{ value: Quality; name: string; detail: string }> = [
   { value: "normal", name: "Normal", detail: "Hasta 1080p. Se reproduce en cualquier tele, móvil u ordenador." },
   { value: "max", name: "Máxima", detail: "Hasta 4K. Ocupa más y puede no verse en equipos antiguos." },
-  { value: "small", name: "Ocupa poco", detail: "480p, y la música a 128 kbps. Para guardar mucho en poco sitio." },
+  { value: "small", name: "Ocupa poco", detail: "480p, y el audio a 128 kbps. Para guardar mucho en poco sitio." },
 ];

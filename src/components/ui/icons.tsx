@@ -20,17 +20,22 @@ export const DownloadIcon = (props: IconProps) => (
 
 export const LibraryIcon = (props: IconProps) => (
   <Icon {...props}>
-    <rect x="3.5" y="9.5" width="17" height="11" rx="2" />
-    <path d="M5.5 6.5h13M7.5 3.5h9" />
+    <rect x="3.5" y="8.5" width="17" height="12" rx="2.2" />
+    <path d="M5.7 5.8h12.6M8 3.2h8" />
+    <path d="M10.4 12v5l4.2-2.5z" fill="currentColor" />
   </Icon>
 );
 
 export const SettingsIcon = (props: IconProps) => (
   <Icon {...props}>
-    <path d="M6 4v5.5M6 14.5V20M12 4v2.5M12 11.5V20M18 4v8.5M18 17.5V20" />
-    <circle cx="6" cy="12" r="2.3" />
-    <circle cx="12" cy="9" r="2.3" />
-    <circle cx="18" cy="15" r="2.3" />
+    <path d="M10.1 5.3L10.4 2.9L13.6 2.9L13.9 5.3L15.5 5.9L17.3 4.5L19.5 6.7L18.1 8.5L18.7 10.1L21.1 10.4L21.1 13.6L18.7 13.9L18.1 15.5L19.5 17.3L17.3 19.5L15.5 18.1L13.9 18.7L13.6 21.1L10.4 21.1L10.1 18.7L8.5 18.1L6.7 19.5L4.5 17.3L5.9 15.5L5.3 13.9L2.9 13.6L2.9 10.4L5.3 10.1L5.9 8.5L4.5 6.7L6.7 4.5L8.5 5.9z" />
+    <circle cx="12" cy="12" r="2.9" />
+  </Icon>
+);
+
+export const CloseIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
   </Icon>
 );
 

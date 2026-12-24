@@ -56,7 +56,7 @@ export function ListView({ step, onChange, onSave, onReset }: Props) {
         {chosen.size > 0 ? (
           <SaveButtons
             video={{ title: `Guardar ${plural(chosen.size, "vídeo", "vídeos")}`, detail: "En MP4" }}
-            audio={{ title: `Guardar ${plural(chosen.size, "canción", "canciones")}`, detail: "En MP3" }}
+            audio={{ title: `Guardar ${plural(chosen.size, "audio", "audios")}`, detail: "En MP3" }}
             onSave={onSave}
           />
         ) : (

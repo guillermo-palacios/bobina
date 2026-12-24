@@ -66,6 +66,8 @@ pub fn probe(tools: &Tools, url: &str, list_limit: usize) -> Vec<OsString> {
 }
 
 pub struct Files<'a> {
+    /// La consulta que ya se hizo de este vídeo; sin ella, yt-dlp empieza preguntando a YouTube.
+    pub info: Option<&'a Path>,
     /// Donde yt-dlp deja el archivo terminado (la app lo mueve después a su destino).
     pub output_dir: &'a Path,
     pub partial_dir: &'a Path,
@@ -127,10 +129,12 @@ pub fn download(tools: &Tools, request: &Request, plan: Plan, files: &Files) -> 
         "--print-to-file".into(),
         SIZES_TEMPLATE.into(),
         template_path(files.sizes),
-        // `--` impide que un enlace que empiece por `-` se interprete como una opción.
-        "--".into(),
-        request.url.clone().into(),
     ]);
+    args.extend(match files.info {
+        Some(info) => ["--load-info-json".into(), info.into()],
+        // `--` impide que un enlace que empiece por `-` se interprete como una opción.
+        None => ["--".into(), request.url.clone().into()],
+    });
     args
 }
 
@@ -195,10 +199,21 @@ mod tests {
             ffmpeg_dir: PathBuf::from(r"C:\bin"),
             deno: PathBuf::from(r"C:\bin\deno.exe"),
             temp_dir: PathBuf::from(r"C:\cache\100%"),
+            info_dir: PathBuf::from(r"C:\cache\consultas"),
         }
     }
 
     fn args_for(format: MediaFormat, quality: Quality, clip: Option<Clip>, plan: Plan) -> String {
+        args_with(None, format, quality, clip, plan)
+    }
+
+    fn args_with(
+        info: Option<&Path>,
+        format: MediaFormat,
+        quality: Quality,
+        clip: Option<Clip>,
+        plan: Plan,
+    ) -> String {
         let request = Request {
             url: "https://youtu.be/jNQXAC9IVRw".into(),
             dest_dir: PathBuf::from(r"C:\Users\Ana\Downloads"),
@@ -207,6 +222,7 @@ mod tests {
             clip,
         };
         let files = Files {
+            info,
             output_dir: Path::new(r"C:\cache\100%\out"),
             partial_dir: Path::new(r"C:\cache\100%\partial"),
             result: Path::new(r"C:\cache\100%\result.txt"),
@@ -234,6 +250,20 @@ mod tests {
         assert!(!args.contains("Downloads"));
         assert!(args.contains(r"after_move:filepath C:\cache\100%%\result.txt"));
         assert!(args.ends_with("-- https://youtu.be/jNQXAC9IVRw"));
+    }
+
+    #[test]
+    fn a_previous_query_replaces_the_link() {
+        let info = Path::new(r"C:\cache\consultas\1-0.json");
+        let args = args_with(
+            Some(info),
+            MediaFormat::Audio,
+            Quality::Normal,
+            None,
+            Plan::FIRST,
+        );
+        assert!(args.ends_with(r"--load-info-json C:\cache\consultas\1-0.json"));
+        assert!(!args.contains("youtu.be"));
     }
 
     #[test]

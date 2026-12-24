@@ -7,14 +7,22 @@
  */
 import * as THREE from "three";
 import { aimCamera } from "./camera";
-import { deckLayout, SCREEN } from "./layout";
+import { deckLayout } from "./layout";
 import { extrude, lathe, polar, reelWindow, roundedRect, simplify, uvInCentimetres } from "./shapes";
 import { GUIDE_RADIUS, GUIDE_Y, HUB_RADIUS, REEL_RADIUS, tapePath, woundRadii } from "./tape";
 import { brushed, centered, contactShadow, lettering, radialDirections, rings, studioReflections } from "./textures";
 
 export type DeckTheme = "light" | "dark";
-/** `progress` de 0 a 1. */
-export type DeckMotion = { progress: number; running: boolean };
+export type DeckMotion = {
+  /** De 0 a 1. */
+  progress: number;
+  running: boolean;
+  /**
+   * El procesador hace falta para otra cosa (convertir, consultar a YouTube). En los portátiles
+   * comparte potencia con la gráfica: dibujar a toda velocidad alarga una conversión a la mitad más.
+   */
+  light: boolean;
+};
 /** Lo que la escena necesita saber de la ventana, que desde su hilo no puede preguntar. */
 export type DeckEnvironment = { visible: boolean; focused: boolean; reducedMotion: boolean; pixelRatio: number };
 
@@ -23,6 +31,8 @@ const TAPE_SPEED = 19;
 const ARM = (Math.PI * 2) / 3;
 /** Un cuadro más lento que esto (en segundos) se nota. */
 const SLOW_FRAME = 0.034;
+/** Con prisa por otro lado, las sombras de lo que gira se rehacen una de cada tantas veces. */
+const LIGHT_SHADOWS = 4;
 
 const THEMES = {
   light: { plate: 0xc4c4c1, roughness: 0.6, metalness: 0.5, block: 0x303337, blockMetalness: 0.5, engraving: "#d9dad9", exposure: 1.06 },
@@ -118,6 +128,9 @@ export class Deck3D {
   #targetSpeed = 0;
   #frame = 0;
   #lastTime: number | undefined;
+  #light = false;
+  /** Cuadros desde que se calcularon las sombras. */
+  #shadowAge = 0;
 
   #photo: THREE.WebGLRenderTarget | null = null;
   #photoProgress = 0;
@@ -136,6 +149,7 @@ export class Deck3D {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false; // se piden en cada cuadro que las necesita
     this.#renderer = renderer;
     this.#scene.environment = studioReflections(renderer).texture;
     this.#materials = createMaterials();
@@ -173,7 +187,8 @@ export class Deck3D {
   }
 
   /** Al retroceder (otra descarga), la cinta se rebobina a la vista. */
-  setMotion({ progress, running }: DeckMotion) {
+  setMotion({ progress, running, light }: DeckMotion) {
+    this.#light = light;
     this.#targetProgress = THREE.MathUtils.clamp(progress, 0, 1);
     this.#targetSpeed = running ? 1 : 0;
     if (this.#environment.reducedMotion || (this.#lastTime === undefined && !running)) {
@@ -394,7 +409,7 @@ export class Deck3D {
 
   #arrange(aspect: number) {
     this.#layout = deckLayout(aspect);
-    const { viewWidth, reelX: x, reelY: y, reelScale: scale, guideX, screenWidth: width } = this.#layout;
+    const { viewWidth, reelX: x, reelY: y, reelScale: scale, guideX, screenWidth, screenHeight, screenY } = this.#layout;
     [this.#supply, this.#takeUp].forEach((reel, i) => {
       const side = i ? 1 : -1;
       reel.group.position.set(side * x, y, 0);
@@ -408,9 +423,9 @@ export class Deck3D {
       if (part instanceof THREE.Mesh) part.geometry.dispose();
       this.#screenFrame.remove(part);
     }
-    this.#mesh(extrude(roundedRect(width + 0.7, SCREEN.height + 0.7, 1.15), 0.12, 0.12), this.#materials.edge, this.#screenFrame, 0.02);
-    this.#mesh(extrude(roundedRect(width, SCREEN.height, 0.85), 0.2, 0.06), this.#materials.glass, this.#screenFrame, 0.08, false);
-    this.#screenFrame.position.y = SCREEN.y;
+    this.#mesh(extrude(roundedRect(screenWidth + 0.7, screenHeight + 0.7, 1.15), 0.12, 0.12), this.#materials.edge, this.#screenFrame, 0.02);
+    this.#mesh(extrude(roundedRect(screenWidth, screenHeight, 0.85), 0.2, 0.06), this.#materials.glass, this.#screenFrame, 0.08, false);
+    this.#screenFrame.position.y = screenY;
 
     this.#guides[0].position.set(-guideX, GUIDE_Y, 0);
     this.#guides[1].position.set(guideX, GUIDE_Y, 0);
@@ -500,6 +515,8 @@ export class Deck3D {
     this.#scene.background = null;
     renderer.setRenderTarget(photo);
     renderer.clear();
+    renderer.shadowMap.needsUpdate = true;
+    this.#shadowAge = LIGHT_SHADOWS; // esas sombras son las de la foto
     renderer.render(this.#scene, this.#camera);
     renderer.setRenderTarget(null);
 
@@ -520,14 +537,15 @@ export class Deck3D {
     this.#frame = 0;
     if (this.#materialsAre === "pending") return void this.#prepareMaterials();
     const { focused, reducedMotion } = this.#environment;
-    // Sin el foco basta con la mitad de cuadros: quien mira está haciendo otra cosa.
-    if (!focused && this.#speed && this.#lastTime !== undefined && time - this.#lastTime < 30) {
+    // Sin el foco también basta con la mitad de cuadros: quien mira está haciendo otra cosa.
+    const halved = this.#light || !focused;
+    if (halved && this.#speed && this.#lastTime !== undefined && time - this.#lastTime < 30) {
       return this.#requestFrame();
     }
     const elapsed = (time - (this.#lastTime ?? time)) / 1000;
     const dt = Math.min(0.05, elapsed);
     this.#lastTime = time;
-    if (focused) this.#watchSpeed(elapsed);
+    if (!halved) this.#watchSpeed(elapsed);
 
     this.#speed += (this.#targetSpeed - this.#speed) * Math.min(1, dt * 2.6);
     if (Math.abs(this.#targetSpeed - this.#speed) < 0.004) this.#speed = this.#targetSpeed;
@@ -541,6 +559,10 @@ export class Deck3D {
     const moving = this.#speed > 0 || this.#targetSpeed > 0 || this.#progress !== this.#targetProgress;
     this.#adjustResolution(moving);
     if (this.#photoIsOld || Math.abs(this.#progress - this.#photoProgress) > 0.02) this.#photograph();
+    if (!this.#light || !moving || ++this.#shadowAge >= LIGHT_SHADOWS) {
+      this.#renderer.shadowMap.needsUpdate = true;
+      this.#shadowAge = 0;
+    }
     this.#renderer.render(this.#scene, this.#camera);
     this.#onFirstFrame?.();
     this.#onFirstFrame = undefined;

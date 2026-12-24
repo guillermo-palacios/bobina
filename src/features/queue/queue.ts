@@ -62,7 +62,7 @@ export function stageText(stage: Stage, format: MediaFormat): string {
     case "starting":
       return "Preparando la descarga";
     case "downloading":
-      if (stage.percent >= 100) return format === "audio" ? "Preparando la música" : "Terminando";
+      if (stage.percent >= 100) return format === "audio" ? "Preparando el audio" : "Terminando";
       return formatEta(stage.etaSeconds) ?? "Descargando";
     case "merging":
       return "Uniendo imagen y sonido";
@@ -79,10 +79,10 @@ export function stageText(stage: Stage, format: MediaFormat): string {
 export const stageSummary = (stage: Stage, format: MediaFormat) =>
   stage.stage === "downloading" && stage.percent < 100 ? `Descargando ${stagePercent(stage)} %` : stageText(stage, format);
 
-/** "5 de 6 guardados", "3 canciones guardadas"... */
+/** "5 de 6 guardados", "3 audios guardados"... */
 export function batchTitle({ done, failed }: Pick<QueueView, "done" | "failed">): string {
   const total = done.length + failed.length;
   if (failed.length > 0) return `${done.length} de ${total} guardados`;
-  if (done.every((item) => item.format === "audio")) return `${total} canciones guardadas`;
+  if (done.every((item) => item.format === "audio")) return `${total} audios guardados`;
   return `${total} ${done.every((item) => item.format === "video") ? "vídeos" : "archivos"} guardados`;
 }

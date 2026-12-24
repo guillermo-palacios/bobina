@@ -43,7 +43,7 @@ export function LibraryView() {
     return (
       <div className="page page-empty">
         <h1>Aquí aparecerá lo que guardes</h1>
-        <p className="soft">Vídeos y música, con un buscador para encontrarlos.</p>
+        <p className="soft">Vídeos y audios, con un buscador para encontrarlos.</p>
       </div>
     );
   }
@@ -67,17 +67,13 @@ export function LibraryView() {
           options={[
             { value: "all", name: "Todo" },
             { value: "video", name: "Vídeos" },
-            { value: "audio", name: "Música" },
+            { value: "audio", name: "Audios" },
           ]}
           value={filter}
           onChange={setFilter}
         />
       </div>
-      {groups.length === 0 && (
-        <p className="nothing soft" role="status">
-          {query ? "No hay nada con ese nombre. Prueba con otra palabra." : filter === "audio" ? "Todavía no has guardado música." : "Todavía no has guardado vídeos."}
-        </p>
-      )}
+      {groups.length === 0 && <Nothing entries={entries} query={query} filter={filter} onFilter={setFilter} />}
       {groups.map((group) => (
         <section key={group.period}>
           <h2 className="period">{group.period}</h2>
@@ -92,10 +88,32 @@ export function LibraryView() {
   );
 }
 
+type NothingProps = { entries: ListedEntry[]; query: string; filter: LibraryFilter; onFilter: (filter: LibraryFilter) => void };
+
+/** Si lo que se busca está guardado con el otro formato, se dice: un videoclip también es una canción. */
+function Nothing({ entries, query, filter, onFilter }: NothingProps) {
+  const [here, other, name] = filter === "audio" ? ["audios", "video" as const, "vídeos"] : ["vídeos", "audio" as const, "audios"];
+  if (query && filter !== "all" && filterEntries(entries, query, other).length > 0) {
+    return (
+      <div className="nothing" role="status">
+        <p className="soft">No está entre los {here}, pero sí entre los {name}.</p>
+        <Button variant="link" onClick={() => onFilter(other)}>
+          Ver en {name}
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <p className="nothing soft" role="status">
+      {query ? "No hay nada con ese nombre. Prueba con otra palabra." : `Todavía no has guardado ${here}.`}
+    </p>
+  );
+}
+
 function Row({ entry, onRemove }: { entry: ListedEntry; onRemove: (path: string) => void }) {
   const { problem, open, reveal } = useFileActions(entry.path);
   const isVideo = entry.format === "video";
-  const kind = [isVideo ? "Vídeo" : "Música", formatDuration(entry.duration)].filter(Boolean).join(" · ");
+  const kind = [isVideo ? "Vídeo" : "Audio", formatDuration(entry.duration)].filter(Boolean).join(" · ");
   const play = isVideo ? "Ver" : "Escuchar";
   return (
     <li className={entry.missing ? "missing" : undefined}>

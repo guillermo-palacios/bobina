@@ -33,6 +33,14 @@ pub fn extract(
     Ok(extracted)
 }
 
+/// Extrae en `dest` el zip entero, con sus carpetas.
+pub fn extract_all(zip_path: &Path, dest: &Path) -> Result<(), AppError> {
+    std::fs::create_dir_all(dest)?;
+    // No escribe fuera de `dest` aunque una entrada lleve `..`, y comprueba el CRC de cada archivo.
+    zip::ZipArchive::new(BufReader::new(File::open(zip_path)?))?.extract(dest)?;
+    Ok(())
+}
+
 /// Último segmento de una ruta dentro de un zip, si es un nombre de archivo válido.
 pub fn file_name(path: &str) -> Option<&str> {
     let name = path.rsplit(['/', '\\']).next()?;
@@ -86,6 +94,27 @@ mod tests {
         assert!(dest.join("escape.exe").is_file());
         assert!(!dir.join("escape.exe").exists());
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extracts_everything_keeping_the_folders() {
+        let dir = std::env::temp_dir().join(format!("bobina-zip-todo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("test.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+        for name in ["yt-dlp.exe", "_internal/lib/a.pyd"] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(name.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+
+        let dest = dir.join("dentro/yt-dlp");
+        extract_all(&zip_path, &dest).unwrap();
+        assert!(dest.join("yt-dlp.exe").is_file());
+        assert!(dest.join("_internal/lib/a.pyd").is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

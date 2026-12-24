@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { DownloadIcon, LibraryIcon, Logo, SettingsIcon } from "../ui/icons";
+import { DownloadIcon, LibraryIcon, SettingsIcon } from "../ui/icons";
 
 export type Section = "download" | "library" | "settings";
 
@@ -16,17 +16,15 @@ type Props = {
   onChange: (section: Section) => void;
 };
 
+/** Solo iconos; el nombre sale al pasar el ratón o al llegar con el teclado. */
 export function Sidebar({ section, disabled, onChange }: Props) {
   return (
     <nav className="sidebar" aria-label="Secciones">
-      <div className="brand" data-tauri-drag-region>
-        <Logo />
-      </div>
       {!disabled &&
         SECTIONS.map(({ id, name, icon }) => (
           <button key={id} type="button" className="tab" aria-current={id === section ? "page" : undefined} onClick={() => onChange(id)}>
             {icon}
-            {name}
+            <span className="tab-name">{name}</span>
           </button>
         ))}
     </nav>

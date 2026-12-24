@@ -24,6 +24,14 @@ export function SetupPanel({ status }: { status: SettingUp }) {
       </div>
     );
   }
+  if (!status.firstTime) {
+    return (
+      <div className="panel">
+        <h1>Poniendo Bobina al día</h1>
+        <p className="soft prose">Se está descargando una pieza nueva. Es cosa de un momento.</p>
+      </div>
+    );
+  }
   return (
     <div className="panel">
       <h1>Preparando Bobina por primera vez</h1>

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { PlayIcon } from "../../components/ui/icons";
+import { CloseIcon, PlayIcon } from "../../components/ui/icons";
 import { Thumbnail } from "../../components/ui/Thumbnail";
-import { formatDuration } from "../../lib/format";
 import { useFileActions } from "../../lib/useFileActions";
 import type { VideoInfo } from "../../lib/media";
 import { cancelItem, clearFinished, retryItem } from "./api";
@@ -32,8 +31,9 @@ function ActiveScreen({ item }: { item: ActiveItem }) {
       percent={stagePercent(progress)}
       detail={stageText(progress, item.format)}
       action={
-        <button type="button" className="screen-button" onClick={() => void cancelItem(item.id)}>
-          Cancelar
+        <button type="button" className="screen-button" aria-label="Cancelar" title="Cancelar" onClick={() => void cancelItem(item.id)}>
+          <CloseIcon className="narrow-only" />
+          <span className="wide-only">Cancelar</span>
         </button>
       }
     />
@@ -58,10 +58,10 @@ export function ProgressScreen({ image, title, percent, detail, action }: Progre
                 </>
               )}
             </p>
+            <p className="screen-text screen-detail">{detail}</p>
             {action}
           </div>
           <ProgressLine percent={percent} />
-          <p className="screen-text">{detail}</p>
         </div>
       </div>
     </>
@@ -90,23 +90,21 @@ function DoneScreen({ item, folder }: { item: DoneItem; folder: string }) {
     <>
       <Backdrop video={item.video} />
       <div className="layer">
-        <p className="screen-title">{item.video.title}</p>
-        <div role="status">
-          <p className={problem ? "screen-text" : "screen-result"}>
-            {problem ?? (
-              <>
-                Guardado<span className="wide-only"> en {folder}</span>
-              </>
-            )}
+        <p className="screen-title">
+          {!problem && <span className="narrow-only">Guardado · </span>}
+          {item.video.title}
+        </p>
+        <div className="screen-row" role="status">
+          <p className={problem ? "screen-text screen-detail" : "screen-result one-line wide-only"}>
+            {problem ?? "Guardado"}
           </p>
           <div className="screen-actions">
             <button type="button" className="screen-button screen-button-main" onClick={open}>
               <PlayIcon />
               {item.format === "video" ? "Ver" : "Escuchar"}
             </button>
-            <button type="button" className="screen-button" onClick={reveal}>
-              <span className="wide-only">Abrir carpeta</span>
-              <span className="narrow-only">Carpeta</span>
+            <button type="button" className="screen-button" title={`Abrir ${folder}`} onClick={reveal}>
+              Carpeta
             </button>
           </div>
         </div>
@@ -181,12 +179,10 @@ function Backdrop({ video }: { video: VideoInfo }) {
 
 /** El vídeo que se acaba de encontrar. Si hay una descarga en marcha, sigue contándose en una esquina. */
 export function PreviewScreen({ video, active }: { video: VideoInfo; active: ActiveItem | null }) {
-  const duration = formatDuration(video.duration);
   return (
     <>
       <Thumbnail src={video.thumbnail} size="large" />
       {active && <span className="chip chip-left">{stageSummary(active.state.progress, active.format)}</span>}
-      {duration && <span className="chip">{duration}</span>}
     </>
   );
 }

@@ -44,6 +44,8 @@ pub enum Failure {
     },
     /// No se pudo dejar el archivo terminado en la carpeta de destino.
     Save(io::Error),
+    /// No es algo que se pueda descargar (p. ej., un directo).
+    Unsuitable(Problem),
 }
 
 /// Causas que se distinguen en la interfaz o al decidir si se reintenta.
@@ -82,6 +84,7 @@ impl Failure {
             Failure::Cancelled => Problem::Unknown,
             Failure::Launch(_) => Problem::Engine,
             Failure::Exit { detail, .. } => classify(detail),
+            Failure::Unsuitable(problem) => *problem,
             Failure::Save(err) => match err.kind() {
                 io::ErrorKind::StorageFull => Problem::DiskFull,
                 io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound => Problem::FolderDenied,
@@ -102,6 +105,7 @@ impl fmt::Display for Failure {
             Failure::Launch(err) => write!(f, "no se pudo ejecutar: {err}"),
             Failure::Exit { code, detail } => write!(f, "terminó con código {code:?}: {detail}"),
             Failure::Save(err) => write!(f, "no se pudo guardar el archivo: {err}"),
+            Failure::Unsuitable(problem) => write!(f, "no se puede descargar: {problem:?}"),
         }
     }
 }
@@ -116,6 +120,14 @@ impl Problem {
                 | Problem::Network
                 | Problem::Finishing
                 | Problem::Unknown
+        )
+    }
+
+    /// Puede que YouTube haya cambiado y una versión nueva de yt-dlp lo resuelva.
+    pub fn may_be_outdated(self) -> bool {
+        matches!(
+            self,
+            Problem::Unavailable | Problem::Blocked | Problem::Unknown
         )
     }
 

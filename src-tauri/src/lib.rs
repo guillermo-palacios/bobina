@@ -103,6 +103,7 @@ pub fn run() {
             commands::preview_link,
             commands::probe_link,
             commands::cancel_probe,
+            commands::is_in_front,
             commands::quit,
             engine::engine_status,
             engine::retry_engine_setup,

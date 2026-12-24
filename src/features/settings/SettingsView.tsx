@@ -51,7 +51,7 @@ export function SettingsView({ settings, onChange, folder, onChooseFolder, about
           Cambiar
         </Button>
       </Setting>
-      <Setting title="Avisar al terminar" detail="Con una notificación de Windows, si estás en otra ventana">
+      <Setting title="Avisar al terminar" detail="Con notificación y parpadeo, si estás en otra ventana">
         <Segmented
           label="Avisar al terminar"
           options={[

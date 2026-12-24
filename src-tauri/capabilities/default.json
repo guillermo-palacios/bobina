@@ -11,6 +11,7 @@
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
+    "core:window:allow-request-user-attention",
     "log:default",
     "dialog:allow-open",
     "opener:allow-reveal-item-in-dir",

@@ -1,8 +1,9 @@
-//! Comandos sueltos de la interfaz: consultar un enlace y cerrar la app.
+//! Comandos sueltos de la interfaz: consultar un enlace, saber si se la está mirando y cerrar la app.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 use crate::engine::{self, Engine};
 use crate::queue::Downloads;
@@ -75,6 +76,15 @@ pub async fn probe_link(app: AppHandle, url: String) -> Result<Option<Found>, Us
 #[tauri::command]
 pub fn cancel_probe(probes: State<'_, Probes>) {
     probes.replace(None);
+}
+
+/// Si la ventana de Bobina es la que se está usando. La página no lo sabe bien: WebView2 puede decir
+/// que tiene el foco con otra ventana delante.
+#[tauri::command]
+pub fn is_in_front(window: WebviewWindow) -> bool {
+    // SAFETY: solo pregunta a Windows; no recibe ni conserva punteros.
+    let front = unsafe { GetForegroundWindow() };
+    window.hwnd().is_ok_and(|own| own.0 == front)
 }
 
 /// Cierra la app aunque haya descargas en marcha (la interfaz ya lo ha preguntado).

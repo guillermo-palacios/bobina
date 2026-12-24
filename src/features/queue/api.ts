@@ -38,6 +38,8 @@ export const cancelItem = (id: number) => invoke<void>("cancel_item", { id });
 export const retryItem = (id: number) => invoke<void>("retry_item", { id });
 export const clearWaiting = () => invoke<void>("clear_waiting");
 export const clearFinished = () => invoke<void>("clear_finished");
+/** Se está usando Bobina, y no otra ventana. `document.hasFocus()` no siempre acierta. */
+export const isInFront = () => invoke<boolean>("is_in_front");
 export const quit = () => invoke<void>("quit");
 
 export const onQueue = (handler: (snapshot: QueueSnapshot) => void): Promise<UnlistenFn> =>

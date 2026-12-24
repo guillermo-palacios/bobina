@@ -129,7 +129,7 @@ cargo test --lib -- --ignored          # descargas reales; necesita Bobina ya co
 ## Publicar una versión
 
 1. Sube la versión en `package.json` y `src-tauri/Cargo.toml`.
-2. Crea la etiqueta: `git tag v2.1.1 && git push origin v2.1.1`.
+2. Crea la etiqueta: `git tag v2.2.1 && git push origin v2.2.1`.
 3. GitHub genera el instalador firmado y deja la Release **en borrador**. Al publicarla, las apps
    instaladas avisan de que hay una versión nueva.
 
